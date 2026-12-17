@@ -1,0 +1,109 @@
+import json
+import logging
+from typing import Any
+
+import httpx
+
+from app.config import Settings
+
+logger = logging.getLogger("pb.llm")
+
+
+class LLMError(Exception):
+    """Raised when an LLM call fails, times out, or returns invalid output."""
+
+
+def _call_openai_json(
+    *,
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    settings: Settings,
+) -> dict[str, Any]:
+    if not settings.openai_api_key:
+        raise LLMError("OPENAI_API_KEY is not configured")
+
+    url = "https://api.openai.com/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.openai_api_key}",
+        "Content-Type": "application/json",
+    }
+    body = {
+        "model": settings.openai_model,
+        "temperature": 0.3,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+    }
+
+    try:
+        res = httpx.post(url, headers=headers, json=body, timeout=float(settings.llm_timeout_seconds))
+        res.raise_for_status()
+        data = res.json()
+        text = data["choices"][0]["message"]["content"]
+        parsed = json.loads(text)
+        if not isinstance(parsed, dict):
+            raise LLMError("LLM did not return a JSON object")
+        return parsed
+    except httpx.TimeoutException as exc:
+        logger.warning("OpenAI request timed out after %ss", settings.llm_timeout_seconds)
+        raise LLMError("LLM request timed out") from exc
+    except Exception as exc:
+        logger.exception("OpenAI request failed")
+        raise LLMError("LLM request failed") from exc
+
+
+def call_gemini_json(
+    *,
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    settings: Settings,
+) -> dict[str, Any]:
+    """Call configured LLM provider (gemini or openai) and parse a JSON object response."""
+    provider = settings.llm_provider.strip().lower()
+    if provider == "openai":
+        return _call_openai_json(
+            system_prompt=system_prompt,
+            user_payload=user_payload,
+            settings=settings,
+        )
+    if provider != "gemini":
+        raise LLMError(f"Unsupported LLM provider: {settings.llm_provider}")
+    if not settings.gemini_api_key:
+        raise LLMError("GEMINI_API_KEY is not configured")
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+    )
+
+    body = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": json.dumps(user_payload, ensure_ascii=False)}],
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.3,
+        },
+    }
+
+    try:
+        res = httpx.post(url, json=body, timeout=float(settings.llm_timeout_seconds))
+        res.raise_for_status()
+        data = res.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(text)
+        if not isinstance(parsed, dict):
+            raise LLMError("LLM did not return a JSON object")
+        return parsed
+    except httpx.TimeoutException as exc:
+        logger.warning("Gemini request timed out after %ss", settings.llm_timeout_seconds)
+        raise LLMError("LLM request timed out") from exc
+    except Exception as exc:
+        logger.exception("Gemini request failed")
+        raise LLMError("LLM request failed") from exc
