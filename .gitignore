@@ -16,6 +16,7 @@ __pycache__/
 # Node / Next.js
 frontend/node_modules/
 frontend/.next/
+frontend/.test-dist/
 frontend/out/
 npm-debug.log*
 *.tsbuildinfo

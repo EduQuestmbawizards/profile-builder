@@ -164,21 +164,44 @@ def generate_all_p_sections(
             try:
                 results[k] = fut.result()
             except Exception as exc:
-                logger.exception("P-class generator %s failed", k)
-                raise LLMError(f"Ideation generator {k} failed") from exc
+                logger.warning("P-class generator %s failed (isolated): %s", k, exc)
+                results[k] = {"_failed": True, "_error": "Section generation failed. Please retry."}
+
+    if all(isinstance(v, dict) and v.get("_failed") for v in results.values()):
+        raise LLMError("All ideation generators failed")
 
     narratives = results.get("narratives") or {}
     passion_strat = results.get("passion_and_strategy") or {}
 
+    def _or_failed(key: str, data: dict[str, Any]) -> dict[str, Any]:
+        src = results.get(key) or {}
+        if src.get("_failed"):
+            return {"_failed": True, "_error": src.get("_error", "Section generation failed")}
+        return data
+
     return {
-        "focus_a": results.get("focus_a") or {},
-        "focus_b": results.get("focus_b") or {},
-        "focus_c": results.get("focus_c") or {},
-        "academic_strengths_narrative": narratives.get("academic_strengths_narrative") or {},
-        "extracurriculars_leadership": narratives.get("extracurriculars_leadership") or {},
-        "project_ideas": {"rows": (results.get("project_ideas") or {}).get("rows") or []},
-        "research_topics": {"rows": (results.get("research_topics") or {}).get("rows") or []},
-        "article_ideas": {"rows": (results.get("article_ideas") or {}).get("rows") or []},
-        "how_to_research_strategy": {"bullets": passion_strat.get("suggested_strategy") or []},
-        "passion_projects": {"rows": passion_strat.get("passion_projects") or []},
+        "focus_a": _or_failed("focus_a", results.get("focus_a") or {}),
+        "focus_b": _or_failed("focus_b", results.get("focus_b") or {}),
+        "focus_c": _or_failed("focus_c", results.get("focus_c") or {}),
+        "academic_strengths_narrative": _or_failed(
+            "narratives", narratives.get("academic_strengths_narrative") or {}
+        ),
+        "extracurriculars_leadership": _or_failed(
+            "narratives", narratives.get("extracurriculars_leadership") or {}
+        ),
+        "project_ideas": _or_failed(
+            "project_ideas", {"rows": (results.get("project_ideas") or {}).get("rows") or []}
+        ),
+        "research_topics": _or_failed(
+            "research_topics", {"rows": (results.get("research_topics") or {}).get("rows") or []}
+        ),
+        "article_ideas": _or_failed(
+            "article_ideas", {"rows": (results.get("article_ideas") or {}).get("rows") or []}
+        ),
+        "how_to_research_strategy": _or_failed(
+            "passion_and_strategy", {"bullets": passion_strat.get("suggested_strategy") or []}
+        ),
+        "passion_projects": _or_failed(
+            "passion_and_strategy", {"rows": passion_strat.get("passion_projects") or []}
+        ),
     }

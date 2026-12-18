@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:components": "tsc -p tsconfig.test.json && node -r ./tests/register-alias.cjs --test .test-dist/tests/components.test.js"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",

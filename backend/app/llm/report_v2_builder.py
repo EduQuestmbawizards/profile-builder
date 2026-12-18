@@ -397,15 +397,22 @@ def build_report_v2(
     for idx, (sec_id, sec_title, sec_class) in enumerate(SECTION_ORDER):
         payload = section_payloads.get(sec_id, {})
         q_score = quality_scores.get(sec_id, {})
+        is_failed = isinstance(payload, dict) and bool(payload.get("_failed"))
+        sec_status = "failed" if is_failed else "completed"
+        err_reason = (
+            str(payload.get("_error") or "Section generation failed")
+            if is_failed
+            else (payload.get("empty_reason") or None)
+        )
         sections_map[sec_id] = ReportV2Section(
             section_id=sec_id,
             title=sec_title,
             section_class=sec_class,
-            status="completed",
-            payload=payload,
+            status=sec_status,
+            payload={} if is_failed else payload,
             quality_score=q_score,
             sort_order=idx,
-            error_reason=payload.get("empty_reason") or None,
+            error_reason=err_reason,
         )
 
     return ReportV2(

@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": ".test-dist",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "esModuleInterop": true
+  },
+  "include": [
+    "src/components/report-v2/**/*.tsx",
+    "src/components/ui/**/*.tsx",
+    "src/lib/api.ts",
+    "src/lib/utils.ts",
+    "tests/components.test.tsx"
+  ]
+}
