@@ -44,9 +44,9 @@ class Settings(BaseSettings):
     daily_search_call_limit: int = 200
     dev_api_mode: str = "off"  # live | record | replay | off
     dev_recordings_dir: str = ".dev_recordings"
-    max_tavily_calls_per_run: int = 20
-    max_firecrawl_calls_per_run: int = 30
-    max_llm_calls_per_run: int = 40
+    max_tavily_calls_per_run: int = 60
+    max_firecrawl_calls_per_run: int = 80
+    max_llm_calls_per_run: int = 150
     llm_timeout_seconds: int = 45
     full_report_timeout_seconds: int = 300
     report_rate_limit_cooldown_seconds: int = 30

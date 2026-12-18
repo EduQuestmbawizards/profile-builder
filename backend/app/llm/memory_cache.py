@@ -308,6 +308,22 @@ def lookup_cached_opportunity(
     )
 
 
+def _has_opp_v2_columns(conn: psycopg.Connection[Any]) -> bool:
+    try:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'pb_opportunities'
+                  AND column_name IN ('section_kind', 'field_tags')
+                """
+            )
+            row = cur.fetchone()
+            return bool(row and int(row["cnt"]) == 2)
+    except Exception:
+        return False
+
+
 def save_opportunity_and_facts(
     conn: psycopg.Connection[Any],
     *,
@@ -343,10 +359,11 @@ def save_opportunity_and_facts(
 
     public_data = strip_student_specific_fields(data)
     cast = f"::{vec_schema}.vector" if vec_schema else "::float8[]"
+    has_v2_cols = _has_opp_v2_columns(conn)
 
     with conn.transaction():
         with conn.cursor(row_factory=dict_row) as cur:
-            if emb_param is not None:
+            if emb_param is not None and has_v2_cols:
                 cur.execute(
                     f"""
                     INSERT INTO pb_opportunities (type, name, edition_year, country, track, section_kind, field_tags, data, embedding)
@@ -368,6 +385,28 @@ def save_opportunity_and_facts(
                         track.strip(),
                         (section_kind or opp_type).strip(),
                         [str(t).strip().lower() for t in (field_tags or []) if str(t).strip()],
+                        psycopg.types.json.Jsonb(public_data),
+                        emb_param,
+                    ),
+                )
+            elif emb_param is not None:
+                cur.execute(
+                    f"""
+                    INSERT INTO pb_opportunities (type, name, edition_year, country, track, data, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s{cast})
+                    ON CONFLICT (type, lower(name), COALESCE(edition_year, 0), COALESCE(lower(country), ''), lower(track))
+                    DO UPDATE SET
+                        data = EXCLUDED.data,
+                        embedding = COALESCE(EXCLUDED.embedding, pb_opportunities.embedding),
+                        updated_at = now()
+                    RETURNING id::text
+                    """,
+                    (
+                        opp_type,
+                        name.strip(),
+                        edition_year,
+                        country.strip(),
+                        track.strip(),
                         psycopg.types.json.Jsonb(public_data),
                         emb_param,
                     ),

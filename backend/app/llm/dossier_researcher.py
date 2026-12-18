@@ -677,6 +677,7 @@ def research_dossiers(
 
     max_workers = max(1, min(settings.research_max_workers, 4))
     executor = ThreadPoolExecutor(max_workers=max_workers)
+    hit_budget_or_rate_limit = False
     try:
         futs = [executor.submit(_run_one, cat, nm) for cat, nm in tasks]
         done_cnt = 0
@@ -685,18 +686,32 @@ def research_dossiers(
             done_cnt += 1
             if on_step:
                 on_step(f"Researching dossiers {done_cnt}/{len(tasks)}")
-            dossier = fut.result()
-            if dossier is not None:
-                results.append(dossier)
+            try:
+                dossier = fut.result()
+                if dossier is not None:
+                    results.append(dossier)
+            except LLMError as exc:
+                msg = str(exc)
+                low_msg = msg.lower()
+                is_fatal_cfg = any(code in msg for code in ("401", "402", "403", "410")) or "replay" in low_msg or "missing" in low_msg
+                if is_fatal_cfg:
+                    raise
+                if "call limit reached" in low_msg or "429" in msg:
+                    logger.warning("Research stopped early (%s); keeping %d verified dossiers", msg, len(results))
+                    hit_budget_or_rate_limit = True
+                    if not results:
+                        raise
+                    break
+                logger.warning("Dossier task failed (%s); continuing with remaining", msg)
     except Exception:
         executor.shutdown(wait=False, cancel_futures=True)
         raise
     else:
-        executor.shutdown(wait=False)
+        executor.shutdown(wait=False, cancel_futures=hit_budget_or_rate_limit)
 
     # Empty-section fallback: if any requested category yielded 0 verified items and curated_candidates
     # has entries for that category, try verifying up to 2 curated candidates before returning empty.
-    if curated_candidates:
+    if curated_candidates and not hit_budget_or_rate_limit:
         by_cat_counts = Counter(d.category for d in results)
         fallback_tasks: list[tuple[ResearchCategory, str]] = []
         for cat in categories:
