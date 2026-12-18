@@ -31,7 +31,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    tavily_api_key: str = ""
+    firecrawl_api_key: str = ""
+    search_timeout_seconds: int = 20
+    daily_search_call_limit: int = 200
     llm_timeout_seconds: int = 45
+    full_report_timeout_seconds: int = 300
     report_rate_limit_cooldown_seconds: int = 30
     report_rate_limit_hourly_max: int = 5
 

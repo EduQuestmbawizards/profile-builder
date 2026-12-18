@@ -174,7 +174,7 @@ def test_pii_never_sent_to_llm_including_free_text(db_conn, client: TestClient, 
     )
     assert prof_res.status_code == 200
 
-    gen_res = client.post(f"/api/students/{s_id}/reports/generate", headers=headers)
+    gen_res = client.post(f"/api/students/{s_id}/reports/generate?mode=basic", headers=headers)
     assert gen_res.status_code == 200
 
     assert len(captured_payloads) == 3  # Profiler + Field Overview + Profile Analysis
@@ -363,7 +363,7 @@ def test_stale_job_cleaned_and_two_parallel_generate_requests_only_one_runs(
     get_settings.cache_clear()
 
     def run_gen():
-        res = client.post(f"/api/students/{s_id}/reports/generate", headers=headers)
+        res = client.post(f"/api/students/{s_id}/reports/generate?mode=basic", headers=headers)
         if res.status_code == 200:
             # Consume stream so job completes after barrier
             _ = res.text
@@ -446,7 +446,7 @@ def test_basic_report_requires_review_rate_limit_and_llm_failure_no_partial_repo
     monkeypatch.setenv("REPORT_RATE_LIMIT_COOLDOWN_SECONDS", "0")
     get_settings.cache_clear()
     try:
-        ok_res = client.post(f"/api/students/{s_id}/reports/generate", headers=s_headers)
+        ok_res = client.post(f"/api/students/{s_id}/reports/generate?mode=basic", headers=s_headers)
         assert ok_res.status_code == 200
         assert '"type": "done"' in ok_res.text
 

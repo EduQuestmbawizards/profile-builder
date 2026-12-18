@@ -12,6 +12,7 @@ from app import security
 from app.config import get_settings
 from app.db import close_pool
 from app.main import app
+from app.llm.researcher import reset_daily_search_quota
 from app.routers.auth import reset_signup_rate_limiter
 from tests.jwt_helpers import (
     TEST_ISSUER,
@@ -138,6 +139,7 @@ def setup_local_supabase_db(db_url: str):
 def clean_pb_tables(db_url: str):
     """Truncate pb_ and auth.users tables before each test."""
     reset_signup_rate_limiter()
+    reset_daily_search_quota()
     with psycopg.connect(db_url, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(

@@ -1,0 +1,244 @@
+import time
+from datetime import date
+from typing import Any, Callable, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field
+
+from app.config import Settings
+from app.llm.gemini_client import LLMError, call_gemini_json
+from app.llm.planner import PlannedQuery, run_planner
+from app.llm.profiler import ProfilerOutput
+from app.llm.report_writer import (
+    FieldOverviewSection,
+    ProfileAnalysisSection,
+    run_basic_report_writer,
+)
+from app.llm.researcher import CandidateOpportunity, run_researcher
+from app.llm.verifier import VerifiedOpportunity, verify_candidates
+
+
+class CollegeRecommendation(BaseModel):
+    tier: str  # dream | target | safe
+    name: str
+    scholarships: list[str] = Field(default_factory=list)
+    source_url: str
+    verified_on: str
+    notes: str = ""
+
+
+class RoadmapStep(BaseModel):
+    month: str
+    step: str
+    how_to_achieve: str
+    source_url: str | None = None
+    verified_on: str | None = None
+    deadline: str | None = None
+    fee: str | None = None
+
+
+class FullReportSections(BaseModel):
+    field_overview: FieldOverviewSection
+    profile_analysis: ProfileAnalysisSection
+    competitions: list[VerifiedOpportunity] = Field(default_factory=list)
+    internships: list[VerifiedOpportunity] = Field(default_factory=list)
+    summer_programs: list[VerifiedOpportunity] = Field(default_factory=list)
+    projects_and_research: list[VerifiedOpportunity] = Field(default_factory=list)
+    colleges: list[CollegeRecommendation] = Field(default_factory=list)
+    roadmap: list[RoadmapStep] = Field(default_factory=list)
+
+
+class _PipelineState(TypedDict, total=False):
+    sanitized_profile: dict[str, Any]
+    profiler_output: ProfilerOutput
+    pii_names: list[str]
+    pii_emails: list[str]
+    planned_queries: list[PlannedQuery]
+    candidates: list[CandidateOpportunity]
+    verified_opportunities: list[VerifiedOpportunity]
+    report_sections: FullReportSections
+
+
+_WRITER_SYNTHESIS_PROMPT = """You are the Writer agent composing the Colleges and Roadmap sections from VERIFIED opportunities ONLY.
+
+STRICT SECTION 8 RULES:
+- Use ONLY the verified items provided in `verified_opportunities` for any URLs, dates, fees, or opportunity names.
+- NEVER invent a deadline, fee, link, statistic, or eligibility rule.
+- NEVER state admission guarantees or match percentages/chances.
+- NEVER suggest fake certificates, unearned volunteer hours, or ghostwritten research.
+- Every college item must carry its exact `source_url` and `verified_on` from `verified_opportunities` (tier: "dream", "target", or "safe"). If no verified college items exist, return an empty list [].
+- Build a practical month-wise `roadmap` (each item has `month`, `step`, `how_to_achieve`, and optional `source_url`/`verified_on` if referencing a verified opportunity).
+
+Return JSON:
+{
+  "colleges": [
+    {"tier": "target", "name": "...", "scholarships": ["..."], "source_url": "https://...", "verified_on": "YYYY-MM-DD", "notes": "..."}
+  ],
+  "roadmap": [
+    {"month": "Month 1", "step": "...", "how_to_achieve": "...", "source_url": null, "verified_on": null}
+  ]
+}"""
+
+
+def run_phase3_langgraph(
+    *,
+    sanitized_profile: dict[str, Any],
+    profiler_output: ProfilerOutput,
+    settings: Settings,
+    pii_names: list[str] | None = None,
+    pii_emails: list[str] | None = None,
+    on_step: Callable[[str], None] | None = None,
+    today: date | None = None,
+    deadline_monotonic: float | None = None,
+) -> FullReportSections:
+    """Run Planner -> Researcher -> Verifier -> Writer in LangGraph."""
+
+    def _check_deadline() -> None:
+        if deadline_monotonic is not None and time.monotonic() > deadline_monotonic:
+            raise TimeoutError("Full report pipeline exceeded timeout")
+
+    def planner_node(state: _PipelineState) -> dict[str, Any]:
+        _check_deadline()
+        if on_step:
+            on_step("Planning research queries")
+        planned = run_planner(
+            sanitized_profile=state["sanitized_profile"],
+            profiler_output=state["profiler_output"],
+            settings=settings,
+            pii_names=state.get("pii_names"),
+            pii_emails=state.get("pii_emails"),
+        )
+        return {"planned_queries": planned.queries}
+
+    def researcher_node(state: _PipelineState) -> dict[str, Any]:
+        _check_deadline()
+        if on_step:
+            on_step("Researching live opportunities")
+        candidates = run_researcher(
+            queries=state.get("planned_queries", []),
+            settings=settings,
+            deadline_monotonic=deadline_monotonic,
+        )
+        return {"candidates": candidates}
+
+    def verifier_node(state: _PipelineState) -> dict[str, Any]:
+        _check_deadline()
+        if on_step:
+            on_step("Verifying links, dates, and eligibility")
+        verified = verify_candidates(
+            state.get("candidates", []),
+            student_profile=state["sanitized_profile"],
+            today=today,
+        )
+        return {"verified_opportunities": verified}
+
+    def writer_node(state: _PipelineState) -> dict[str, Any]:
+        _check_deadline()
+        if on_step:
+            on_step("Writing full report")
+        basic = run_basic_report_writer(
+            sanitized_payload=state["sanitized_profile"],
+            profiler_output=state["profiler_output"],
+            settings=settings,
+        )
+        verified = state.get("verified_opportunities", [])
+        verified_by_url = {v.source_url: v for v in verified}
+
+        by_cat: dict[str, list[VerifiedOpportunity]] = {
+            "competitions": [],
+            "internships": [],
+            "summer_programs": [],
+            "projects_and_research": [],
+            "colleges": [],
+        }
+        for v in verified:
+            by_cat[v.category].append(v)
+
+        synth_raw = call_gemini_json(
+            system_prompt=_WRITER_SYNTHESIS_PROMPT,
+            user_payload={
+                "profile": state["sanitized_profile"],
+                "structured_profile": state["profiler_output"].structured_profile.model_dump(),
+                "verified_opportunities": [v.model_dump() for v in verified],
+            },
+            settings=settings,
+        )
+
+        # Enforce that every college & roadmap URL actually exists in verified_opportunities
+        colleges: list[CollegeRecommendation] = []
+        for c in synth_raw.get("colleges", []):
+            if not isinstance(c, dict):
+                continue
+            src = str(c.get("source_url") or "").strip()
+            if src not in verified_by_url:
+                continue
+            tier = str(c.get("tier") or "target").strip().lower()
+            if tier not in ("dream", "target", "safe"):
+                tier = "target"
+            colleges.append(
+                CollegeRecommendation(
+                    tier=tier,
+                    name=str(c.get("name") or verified_by_url[src].name).strip(),
+                    scholarships=[str(s).strip() for s in (c.get("scholarships") or []) if str(s).strip()],
+                    source_url=src,
+                    verified_on=verified_by_url[src].verified_on,
+                    notes=str(c.get("notes") or "").strip(),
+                )
+            )
+
+        roadmap: list[RoadmapStep] = []
+        for r in synth_raw.get("roadmap", []):
+            if not isinstance(r, dict) or not r.get("step"):
+                continue
+            src = r.get("source_url")
+            valid_src = src if isinstance(src, str) and src in verified_by_url else None
+            linked = verified_by_url[valid_src] if valid_src else None
+            roadmap.append(
+                RoadmapStep(
+                    month=str(r.get("month") or "Upcoming").strip(),
+                    step=str(r.get("step")).strip(),
+                    how_to_achieve=str(r.get("how_to_achieve") or "").strip(),
+                    source_url=valid_src,
+                    verified_on=linked.verified_on if linked else None,
+                    deadline=linked.deadline if linked else None,
+                    fee=linked.fee if linked else None,
+                )
+            )
+
+        sections = FullReportSections(
+            field_overview=basic.field_overview,
+            profile_analysis=basic.profile_analysis,
+            competitions=by_cat["competitions"],
+            internships=by_cat["internships"],
+            summer_programs=by_cat["summer_programs"],
+            projects_and_research=by_cat["projects_and_research"],
+            colleges=colleges,
+            roadmap=roadmap,
+        )
+        return {"report_sections": sections}
+
+    graph = StateGraph(_PipelineState)
+    graph.add_node("planner", planner_node)
+    graph.add_node("researcher", researcher_node)
+    graph.add_node("verifier", verifier_node)
+    graph.add_node("writer", writer_node)
+
+    graph.add_edge(START, "planner")
+    graph.add_edge("planner", "researcher")
+    graph.add_edge("researcher", "verifier")
+    graph.add_edge("verifier", "writer")
+    graph.add_edge("writer", END)
+
+    compiled = graph.compile()
+    result = compiled.invoke(
+        {
+            "sanitized_profile": sanitized_profile,
+            "profiler_output": profiler_output,
+            "pii_names": pii_names or [],
+            "pii_emails": pii_emails or [],
+        }
+    )
+    sections = result.get("report_sections")
+    if not sections:
+        raise LLMError("LangGraph pipeline did not produce report sections")
+    return sections

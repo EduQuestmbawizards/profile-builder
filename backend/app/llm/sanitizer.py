@@ -4,10 +4,9 @@ from typing import Any
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _SCHOOL_RE = re.compile(
     r"\b(?:[A-Z][A-Za-z0-9&'.-]*\s+){1,5}"
-    r"(?:High\s+School|Public\s+School|International\s+School|Grammar\s+School|"
+    r"(?i:High\s+School|Public\s+School|International\s+School|Grammar\s+School|"
     r"Secondary\s+School|Senior\s+Secondary\s+School|Convent\s+School|"
     r"School|Academy|Vidyalaya|Vidya\s+Mandir|Kendriya\s+Vidyalaya)\b",
-    re.IGNORECASE,
 )
 
 _FORBIDDEN_KEYS = frozenset(
@@ -97,7 +96,8 @@ def sanitize_profile_for_llm(
     Best-effort name redaction across structured and free-text fields;
     never includes name, email, school name, or guardian details.
     """
-    names = [student_name, guardian_name]
+    exact_school = str(profile.get("school") or profile.get("school_name") or "").strip()
+    names = [student_name, guardian_name, exact_school]
     emails = [student_email, guardian_email]
     name_patterns = _build_name_patterns(names)
 

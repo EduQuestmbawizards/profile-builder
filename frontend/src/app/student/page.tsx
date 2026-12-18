@@ -105,6 +105,22 @@ export default function StudentDashboardPage() {
   const latestReport = reports[0] || null;
   const overview = latestReport?.sections?.field_overview;
   const analysis = latestReport?.sections?.profile_analysis;
+  const opportunitySections = [
+    { key: "competitions", title: "Competitions", items: latestReport?.sections?.competitions || [] },
+    { key: "internships", title: "Internships", items: latestReport?.sections?.internships || [] },
+    {
+      key: "summer_programs",
+      title: "Summer Programs & Online Courses",
+      items: latestReport?.sections?.summer_programs || [],
+    },
+    {
+      key: "projects_and_research",
+      title: "Projects & Research (Where to Publish)",
+      items: latestReport?.sections?.projects_and_research || [],
+    },
+  ];
+  const colleges = latestReport?.sections?.colleges || [];
+  const roadmap = latestReport?.sections?.roadmap || [];
 
   return (
     <AppShell
@@ -133,7 +149,7 @@ export default function StudentDashboardPage() {
             </Link>
             <Button onClick={handleGenerate} disabled={generating}>
               <Sparkles className="h-4 w-4" />
-              {generating ? "Generating..." : "Generate Basic Report"}
+              {generating ? "Generating..." : "Generate Report"}
             </Button>
           </div>
         </div>
@@ -238,6 +254,122 @@ export default function StudentDashboardPage() {
                 </CardContent>
               </Card>
             )}
+
+            {opportunitySections.map((sec) => (
+              <Card key={sec.key}>
+                <CardHeader>
+                  <CardTitle>{sec.title}</CardTitle>
+                </CardHeader>
+                <CardContent className="text-sm text-slate-700">
+                  {sec.items.length === 0 ? (
+                    <p className="text-slate-500">No verified opportunities found for this section yet.</p>
+                  ) : (
+                    <div className="space-y-4">
+                      {sec.items.map((item, idx) => (
+                        <div key={idx} className="rounded-lg border border-slate-200 p-4 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="font-semibold text-slate-900">{item.name}</h4>
+                            <span className="text-xs text-slate-500">
+                              Verified on {item.verified_on}
+                            </span>
+                          </div>
+                          {item.summary && <p>{item.summary}</p>}
+                          <p className="text-xs text-slate-600">
+                            <strong>Deadline:</strong> {item.deadline} · <strong>Fee:</strong> {item.fee} ·{" "}
+                            <strong>Eligibility:</strong> {item.eligibility}
+                          </p>
+                          {item.source_url.startsWith("https://") && (
+                            <a
+                              href={item.source_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-block text-xs font-medium text-slate-900 underline"
+                            >
+                              Official source
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Colleges &amp; Scholarships</CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm text-slate-700">
+                {colleges.length === 0 ? (
+                  <p className="text-slate-500">No verified college recommendations yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {colleges.map((c, idx) => (
+                      <div key={idx} className="rounded-lg border border-slate-200 p-4 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {c.name}{" "}
+                            <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs uppercase text-slate-700">
+                              {c.tier}
+                            </span>
+                          </span>
+                          <span className="text-xs text-slate-500">Verified on {c.verified_on}</span>
+                        </div>
+                        {c.notes && <p>{c.notes}</p>}
+                        {c.scholarships.length > 0 && (
+                          <p className="text-xs text-slate-600">
+                            <strong>Scholarships:</strong> {c.scholarships.join(", ")}
+                          </p>
+                        )}
+                        {c.source_url.startsWith("https://") && (
+                          <a
+                            href={c.source_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block text-xs font-medium text-slate-900 underline"
+                          >
+                            Official source
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Roadmap</CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm text-slate-700">
+                {roadmap.length === 0 ? (
+                  <p className="text-slate-500">No roadmap steps generated yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {roadmap.map((r, idx) => (
+                      <div key={idx} className="rounded-lg border border-slate-200 p-4 space-y-1">
+                        <p className="font-semibold text-slate-900">
+                          {r.month}: {r.step}
+                        </p>
+                        <p>{r.how_to_achieve}</p>
+                        {r.source_url && r.source_url.startsWith("https://") && (
+                          <a
+                            href={r.source_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block text-xs font-medium text-slate-900 underline"
+                          >
+                            Source (Verified on {r.verified_on})
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </div>
         )}
       </div>

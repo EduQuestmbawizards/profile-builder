@@ -320,6 +320,34 @@ export interface ProfilerRunData {
   follow_up_answers: Record<string, string>;
 }
 
+export interface VerifiedOpportunityItem {
+  category: string;
+  name: string;
+  source_url: string;
+  verified_on: string;
+  deadline: string;
+  fee: string;
+  eligibility: string;
+  summary: string;
+}
+
+export interface CollegeRecommendationItem {
+  tier: "dream" | "target" | "safe";
+  name: string;
+  scholarships: string[];
+  source_url: string;
+  verified_on: string;
+  notes: string;
+}
+
+export interface RoadmapStepItem {
+  month: string;
+  step: string;
+  how_to_achieve: string;
+  source_url?: string | null;
+  verified_on?: string | null;
+}
+
 export interface StudentReportData {
   id: string;
   student_id: string;
@@ -338,6 +366,12 @@ export interface StudentReportData {
       gaps?: string[];
       summary?: string;
     };
+    competitions?: VerifiedOpportunityItem[];
+    internships?: VerifiedOpportunityItem[];
+    summer_programs?: VerifiedOpportunityItem[];
+    projects_and_research?: VerifiedOpportunityItem[];
+    colleges?: CollegeRecommendationItem[];
+    roadmap?: RoadmapStepItem[];
   };
   version: number;
   created_at: string;

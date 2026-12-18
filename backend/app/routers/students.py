@@ -1,15 +1,18 @@
 import json
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Annotated, Any
 
 import psycopg
 from psycopg.rows import dict_row
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_pool
 from app.llm.gemini_client import LLMError
+from app.llm.graph import run_phase3_langgraph
 from app.llm.profiler import ProfilerOutput, run_profiler
 from app.llm.report_writer import run_basic_report_writer
 from app.llm.sanitizer import sanitize_profile_for_llm
@@ -391,6 +394,7 @@ def generate_basic_report(
     user: Annotated[PbUser, Depends(get_current_pb_user)],
     conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
+    mode: str = Query(default="full", pattern="^(basic|full)$"),
 ):
     """
     Generate a Phase 2 basic report (Field overview + Profile analysis only) with live SSE progress.
@@ -401,7 +405,11 @@ def generate_basic_report(
     profile, pii = _fetch_profile_and_pii(conn, student_id)
     _validate_profile_data_for_llm(profile)
 
-    stale_seconds = settings.llm_timeout_seconds + 30
+    stale_seconds = (
+        settings.full_report_timeout_seconds + 60
+        if mode == "full"
+        else settings.llm_timeout_seconds + 30
+    )
     job_id: str
 
     # End any implicit read-only transaction from dependency/auth checks so the
@@ -516,23 +524,45 @@ def generate_basic_report(
                                 ),
                             )
 
-            steps_emitted: list[str] = []
-
             def _record_step(step_name: str) -> None:
                 _update_job_step(job_id, step_name)
-                steps_emitted.append(step_name)
 
-            # Emit step before Field overview and Profile analysis
-            _update_job_step(job_id, "Writing Field overview")
-            yield _sse_event({"type": "step", "step": "Writing Field overview"})
+            if mode == "basic":
+                _update_job_step(job_id, "Writing Field overview")
+                yield _sse_event({"type": "step", "step": "Writing Field overview"})
 
-            sections = run_basic_report_writer(
-                sanitized_payload=sanitized,
-                profiler_output=profiler_out,
-                settings=settings,
-                on_step=_record_step,
-            )
-            yield _sse_event({"type": "step", "step": "Writing Profile analysis"})
+                sections = run_basic_report_writer(
+                    sanitized_payload=sanitized,
+                    profiler_output=profiler_out,
+                    settings=settings,
+                    on_step=_record_step,
+                )
+                yield _sse_event({"type": "step", "step": "Writing Profile analysis"})
+            else:
+                _update_job_step(job_id, "Planning research queries")
+                yield _sse_event({"type": "step", "step": "Planning research queries"})
+
+                pipeline_timeout = float(settings.full_report_timeout_seconds)
+                deadline_mono = time.monotonic() + pipeline_timeout
+                executor = ThreadPoolExecutor(max_workers=1)
+                future = executor.submit(
+                    run_phase3_langgraph,
+                    sanitized_profile=sanitized,
+                    profiler_output=profiler_out,
+                    settings=settings,
+                    pii_names=[pii["student_name"], pii["guardian_name"]],
+                    pii_emails=[pii["student_email"], pii["guardian_email"]],
+                    on_step=_record_step,
+                    deadline_monotonic=deadline_mono,
+                )
+                try:
+                    sections = future.result(timeout=pipeline_timeout)
+                except FuturesTimeoutError as exc:
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise TimeoutError("Full report pipeline timed out") from exc
+                else:
+                    executor.shutdown(wait=False)
+                yield _sse_event({"type": "step", "step": "Writing full report"})
 
             _update_job_step(job_id, "Saving report")
             yield _sse_event({"type": "step", "step": "Saving report"})
@@ -540,6 +570,21 @@ def generate_basic_report(
             with pool.connection() as c:
                 with c.transaction():
                     with c.cursor(row_factory=dict_row) as cur:
+                        # Compare-and-set: verify our job is still 'running' before saving any report
+                        cur.execute(
+                            """
+                            UPDATE pb_report_jobs
+                            SET status = 'completed',
+                                current_step = 'Completed',
+                                updated_at = now()
+                            WHERE id = %s AND status = 'running'
+                            RETURNING id::text
+                            """,
+                            (job_id,),
+                        )
+                        if not cur.fetchone():
+                            raise RuntimeError("Job is no longer running; discarding report")
+
                         cur.execute(
                             "SELECT EXISTS (SELECT 1 FROM pb_counsellor_students WHERE student_id = %s) AS is_managed",
                             (student_id,),
@@ -573,14 +618,7 @@ def generate_basic_report(
                             raise RuntimeError("Failed to save report")
 
                         cur.execute(
-                            """
-                            UPDATE pb_report_jobs
-                            SET status = 'completed',
-                                current_step = 'Completed',
-                                report_id = %s,
-                                updated_at = now()
-                            WHERE id = %s
-                            """,
+                            "UPDATE pb_report_jobs SET report_id = %s WHERE id = %s",
                             (report_row["id"], job_id),
                         )
 
