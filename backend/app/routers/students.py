@@ -1,6 +1,7 @@
 import json
 import logging
 import queue
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Annotated, Any
@@ -689,6 +690,32 @@ def generate_basic_report(
                             "UPDATE pb_report_jobs SET report_id = %s WHERE id = %s",
                             (report_row["id"], job_id),
                         )
+
+                        roadmap_steps = sections_dict.get("roadmap") or []
+                        if isinstance(roadmap_steps, list) and roadmap_steps and not requires_review:
+                            cur.execute(
+                                "SELECT EXISTS (SELECT 1 FROM pb_roadmap_tasks WHERE student_id = %s) AS has_tasks",
+                                (student_id,),
+                            )
+                            has_tasks_row = cur.fetchone()
+                            if not (has_tasks_row and has_tasks_row["has_tasks"]):
+                                for step in roadmap_steps:
+                                    if not isinstance(step, dict) or not step.get("step"):
+                                        continue
+                                    month_lbl = str(step.get("month") or "").strip()
+                                    title_txt = (
+                                        f"{month_lbl}: {step['step']}" if month_lbl else str(step["step"])
+                                    )
+                                    raw_dl = str(step.get("deadline") or "")
+                                    m_iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", raw_dl)
+                                    due_val = m_iso.group(1) if m_iso else None
+                                    cur.execute(
+                                        """
+                                        INSERT INTO pb_roadmap_tasks (student_id, title, due_date, status)
+                                        VALUES (%s, %s, %s, 'todo')
+                                        """,
+                                        (student_id, title_txt[:240], due_val),
+                                    )
 
             report_payload = StudentReportSummaryResponse(**report_row).model_dump(mode="json")
             yield _sse_event({"type": "done", "report": report_payload})

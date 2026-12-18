@@ -42,6 +42,22 @@ def _call_openai_json(
 
     try:
         res = httpx.post(url, headers=headers, json=body, timeout=req_timeout)
+        if res.status_code == 400:
+            err_msg = ""
+            try:
+                err_msg = str((res.json().get("error") or {}).get("message") or "")
+            except Exception:
+                pass
+            if "temperature" in err_msg.lower():
+                body_no_temp = {k: v for k, v in body.items() if k != "temperature"}
+                res = httpx.post(url, headers=headers, json=body_no_temp, timeout=req_timeout)
+        if res.status_code >= 400:
+            err_msg = ""
+            try:
+                err_msg = str((res.json().get("error") or {}).get("message") or "")
+            except Exception:
+                pass
+            logger.error("OpenAI HTTP %s: %s", res.status_code, err_msg or "bad request")
         res.raise_for_status()
         data = res.json()
         text = data["choices"][0]["message"]["content"]

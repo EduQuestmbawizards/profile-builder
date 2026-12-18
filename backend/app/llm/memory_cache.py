@@ -446,18 +446,19 @@ def research_with_cache(
 
     new_data, new_facts = fetch_missing_fn(to_fetch)
     merged_data = {**lookup.data, **new_data}
-    save_opportunity_and_facts(
-        conn,
-        opp_type=opp_type,
-        name=name,
-        edition_year=edition_year,
-        country=country,
-        track=track,
-        data=merged_data,
-        embedding=emb,
-        facts=new_facts,
-        now=now_dt,
-    )
+    if merged_data or new_facts:
+        save_opportunity_and_facts(
+            conn,
+            opp_type=opp_type,
+            name=name,
+            edition_year=edition_year,
+            country=country,
+            track=track,
+            data=merged_data,
+            embedding=emb,
+            facts=new_facts,
+            now=now_dt,
+        )
 
     combined_facts = dict(lookup.valid_facts)
     for k, (val, src) in new_facts.items():
