@@ -39,6 +39,7 @@ class VerifiedOpportunity(BaseModel):
     eligibility: str
     summary: str
     relevance_reason: str = ""
+    dossier: dict[str, Any] | None = None
 
 
 def _normalize_ws(text: str) -> str:

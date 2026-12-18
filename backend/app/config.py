@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     signup_rate_limit_max_requests: int = 10
 
     llm_provider: str = "gemini"
+    research_approach: str = "tavily"  # grounded | tavily
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     openai_api_key: str = ""

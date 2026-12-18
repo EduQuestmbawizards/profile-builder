@@ -10,6 +10,7 @@ logger = logging.getLogger("pb.graph")
 
 from app.config import Settings
 from app.llm.gemini_client import LLMError, call_gemini_json
+from app.llm.dossier_researcher import VerifiedDossier, research_dossiers
 from app.llm.planner import PlannedQuery, run_planner
 from app.llm.profiler import ProfilerOutput
 from app.llm.report_writer import (
@@ -81,6 +82,42 @@ Return JSON:
     {"month": "Month 1", "step": "...", "how_to_achieve": "...", "source_url": null, "verified_on": null}
   ]
 }"""
+
+
+def dossier_to_verified_opportunity(d: VerifiedDossier) -> VerifiedOpportunity:
+    """Convert a VerifiedDossier into a VerifiedOpportunity carrying full dossier metadata."""
+    return VerifiedOpportunity(
+        category=d.category,
+        name=d.name,
+        source_url=d.official_url,
+        verified_on=d.verified_on,
+        deadline=d.deadline.value,
+        fee=d.fee.value,
+        eligibility=d.eligibility.summary,
+        summary=d.what_it_is.value if d.what_it_is.value != "Not found, check official page" else d.profile_building_value,
+        relevance_reason=d.relevance_reason,
+        dossier=d.model_dump(),
+    )
+
+
+def _safe_roadmap_deadline(val: str | None) -> str | None:
+    if not val:
+        return None
+    low = val.strip().lower()
+    if low in ("not announced / not found", "not found, check official page", "not announced"):
+        return None
+    if low.startswith("expected"):
+        return None
+    return val
+
+
+def _safe_roadmap_fee(val: str | None) -> str | None:
+    if not val:
+        return None
+    low = val.strip().lower()
+    if low in ("not announced / not found", "not found, check official page", "not announced"):
+        return None
+    return val
 
 
 def run_phase3_langgraph(
@@ -232,8 +269,8 @@ def run_phase3_langgraph(
                     how_to_achieve=str(r.get("how_to_achieve") or "").strip(),
                     source_url=valid_src,
                     verified_on=linked.verified_on if linked else None,
-                    deadline=linked.deadline if linked else None,
-                    fee=linked.fee if linked else None,
+                    deadline=_safe_roadmap_deadline(linked.deadline) if linked else None,
+                    fee=_safe_roadmap_fee(linked.fee) if linked else None,
                 )
             )
 
