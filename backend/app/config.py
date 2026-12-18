@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = ""
     tavily_api_key: str = ""
     firecrawl_api_key: str = ""
     search_timeout_seconds: int = 20

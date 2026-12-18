@@ -24,6 +24,7 @@ from tests.jwt_helpers import (
 MIGRATION_001_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "001_pb_initial_schema.sql"
 MIGRATION_002_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "002_pb_admin.sql"
 MIGRATION_003_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "003_pb_phase2_onboarding.sql"
+MIGRATION_004_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "004_pb_phase4_cache.sql"
 
 
 def get_test_db_url() -> str:
@@ -57,6 +58,7 @@ def db_url() -> str:
     os.environ["SMTP_FROM_EMAIL"] = ""
     os.environ["GEMINI_API_KEY"] = "test-gemini-key"
     os.environ["GEMINI_MODEL"] = "gemini-2.5-flash"
+    os.environ["OPENAI_EMBEDDING_MODEL"] = "text-embedding-3-small"
     get_settings.cache_clear()
     close_pool()
     return url
@@ -123,7 +125,8 @@ def setup_local_supabase_db(db_url: str):
             sql_001 = MIGRATION_001_PATH.read_text(encoding="utf-8")
             # If local Postgres doesn't have pgvector compiled, substitute vector(1536) for local test
             cur.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
-            if cur.fetchone():
+            has_vector = bool(cur.fetchone())
+            if has_vector:
                 cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
             else:
                 sql_001 = re.sub(r"\bvector\(\d+\)", "float8[]", sql_001)
@@ -131,6 +134,14 @@ def setup_local_supabase_db(db_url: str):
             cur.execute(sql_001)
             cur.execute(MIGRATION_002_PATH.read_text(encoding="utf-8"))
             cur.execute(MIGRATION_003_PATH.read_text(encoding="utf-8"))
+            sql_004 = MIGRATION_004_PATH.read_text(encoding="utf-8")
+            if not has_vector:
+                sql_004 = re.sub(
+                    r"CREATE INDEX\s+pb_idx_opportunities_embedding[\s\S]*?;",
+                    "",
+                    sql_004,
+                )
+            cur.execute(sql_004)
     yield
     close_pool()
 
