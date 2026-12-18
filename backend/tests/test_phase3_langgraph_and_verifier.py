@@ -102,9 +102,11 @@ def test_verifier_excludes_ineligible_student():
     assert names == ["Eligible Grade 10 India Comp"]
 
 
-def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_four_violations(
+def test_end_to_end_dossier_pipeline_fills_all_8_sections_with_expected_window_and_drops_local_only(
     db_conn, client: TestClient, monkeypatch
 ):
+    from app.llm.memory_cache import EMBEDDING_DIMENSIONS
+
     s_id = _uid()
     create_auth_user(db_conn, s_id, "phase3_student@example.com")
     headers = {"Authorization": f"Bearer {make_jwt(s_id, 'phase3_student@example.com')}"}
@@ -119,39 +121,26 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
         headers=headers,
     )
 
-    future_deadline = (date.today() + timedelta(days=60)).isoformat()
-    past_deadline = (date.today() - timedelta(days=30)).isoformat()
+    monkeypatch.setattr("app.llm.dossier_researcher.is_safe_public_url", lambda u: True)
+    monkeypatch.setattr("app.llm.memory_cache.get_embedding", lambda text, settings: [0.1] * EMBEDDING_DIMENSIONS)
 
     def fake_tavily(query, settings, deadline_monotonic=None):
-        if "competition" in query.lower():
-            return [
-                {"url": "https://valid-comp.example.org", "title": "Valid Comp", "content": "..."},
-                {"url": "https://expired-comp.example.org", "title": "Expired Comp", "content": "..."},
-            ]
-        if "internship" in query.lower():
-            return [
-                {"url": "https://dead-intern.example.org/404", "title": "Dead Intern", "content": "..."},
-            ]
-        if "college" in query.lower():
-            return [
-                {"url": "https://valid-college.example.edu", "title": "IIIT Example", "content": "..."},
-            ]
-        return [
-            {"url": "https://ineligible-prog.example.org", "title": "Grade 12 USA Prog", "content": "..."},
-        ]
+        if "local" in query.lower():
+            return [{"url": "https://local-uk.example.ac.uk/comp", "title": "UK Local", "content": "..."}]
+        if "iiit" in query.lower():
+            return [{"url": "https://valid-college.example.edu", "title": "IIIT Example", "content": "..."}]
+        return [{"url": "https://valid-comp.example.org", "title": "National CS Olympiad", "content": "..."}]
 
-    def fake_firecrawl(url, settings):
-        if "dead-intern" in url:
-            return False, ""
-        if "valid-comp" in url:
-            return True, f"National CS Olympiad for Grade 10 students in India. Deadline {future_deadline}."
-        if "expired-comp" in url:
-            return True, f"Old Hackathon 2024. Deadline {past_deadline}."
+    def fake_firecrawl(url, settings, deadline_monotonic=None):
+        if "local-uk" in url:
+            return True, "UK Local Schools Only competition."
         if "valid-college" in url:
-            return True, "IIIT Example Undergraduate B.Tech CS in India. 2027 admissions open to India applicants. Merit scholarship available."
-        if "ineligible-prog" in url:
-            return True, "Senior USA Research Camp strictly for Grade 12 students in USA."
-        return False, ""
+            return True, "IIIT Example Undergraduate B.Tech CS in India. Open to India applicants."
+        return (
+            True,
+            "National CS Olympiad for Grade 10 students in India. "
+            "Past editions: March 10, 2024 and March 15, 2025.",
+        )
 
     captured_extraction_prompts: list[str] = []
 
@@ -171,90 +160,61 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
                 "needs_follow_up": False,
                 "follow_up_questions": [],
             }
-        if "Planner agent" in system_prompt:
-            return {
-                "queries": [
-                    {"category": "competitions", "query": "computer science competition India high school"},
-                    {"category": "internships", "query": "high school coding internship India"},
-                    {"category": "summer_programs", "query": "CS summer program high school"},
-                    {"category": "colleges", "query": "computer science college scholarship India"},
-                ]
-            }
-        if "Researcher extraction agent" in system_prompt:
+        if "Suggest 5 to 8" in system_prompt:
+            cat = user_payload.get("category")
+            if cat == "competitions":
+                return {"names": ["National CS Olympiad", "UK Local Schools Comp"]}
+            if cat == "colleges":
+                return {"names": ["IIIT Example"]}
+            return {"names": []}
+        if "research extraction agent" in system_prompt.lower():
             captured_extraction_prompts.append(json.dumps(user_payload))
-            url = user_payload["source_url"]
-            if "valid-comp" in url:
+            nm = user_payload.get("name", "")
+            if "UK Local" in nm:
                 return {
-                    "items": [
-                        {
-                            "name": "National CS Olympiad",
-                            "deadline": future_deadline,
-                            "fee": "Not announced / not found",
-                            "eligibility_summary": "Grade 10 students in India",
-                            "eligible_grades": [10, 11, 12],
-                            "eligible_countries": ["India"],
-                            "summary": "Verified national olympiad.",
-                            "supporting_quote": f"National CS Olympiad for Grade 10 students in India. Deadline {future_deadline}.",
-                        },
-                        {
-                            "name": "Unverified Missing Source Item",
-                            "deadline": future_deadline,
-                            "fee": "Free",
-                            "eligibility_summary": "All",
-                            "eligible_grades": [10],
-                            "eligible_countries": ["India"],
-                            "summary": "Should be dropped if source missing",
-                            "supporting_quote": "NOT_IN_PAGE_TEXT_FABRICATED",
-                        },
-                    ]
+                    "what_it_is": {"value": "UK Local Comp", "source_url": "https://local-uk.example.ac.uk/comp"},
+                    "official_url": "https://local-uk.example.ac.uk/comp",
+                    "eligibility": {
+                        "status": "restricted",
+                        "summary": "UK-only schools",
+                        "eligible_countries": ["UK"],
+                        "source_url": "https://local-uk.example.ac.uk/comp",
+                    },
                 }
-            if "expired-comp" in url:
+            if "IIIT" in nm:
                 return {
-                    "items": [
-                        {
-                            "name": "Old Hackathon 2024",
-                            "deadline": past_deadline,
-                            "fee": "Free",
-                            "eligibility_summary": "All students",
-                            "eligible_grades": [10],
-                            "eligible_countries": ["India"],
-                            "summary": "Expired competition.",
-                            "supporting_quote": "Old Hackathon 2024",
-                        }
-                    ]
+                    "what_it_is": {"value": "B.Tech CS in India", "source_url": "https://valid-college.example.edu"},
+                    "official_url": "https://valid-college.example.edu",
+                    "eligibility": {
+                        "status": "stated",
+                        "summary": "Open to India applicants",
+                        "eligible_countries": ["India"],
+                        "source_url": "https://valid-college.example.edu",
+                    },
+                    "relevance_reason": "Fits your CS interest.",
                 }
-            if "valid-college" in url:
-                return {
-                    "items": [
-                        {
-                            "name": "IIIT Example",
-                            "deadline": "Not announced / not found",
-                            "fee": "Not announced / not found",
-                            "eligibility_summary": "India applicants",
-                            "eligible_grades": [10, 11, 12],
-                            "eligible_countries": ["India"],
-                            "summary": "Merit scholarship available.",
-                            "supporting_quote": "IIIT Example Undergraduate B.Tech CS in India. 2027 admissions open to India applicants.",
-                        }
-                    ]
-                }
-            if "ineligible-prog" in url:
-                return {
-                    "items": [
-                        {
-                            "name": "Senior USA Research Camp",
-                            "deadline": future_deadline,
-                            "fee": "Free",
-                            "eligibility_summary": "Grade 12 USA only",
-                            "eligible_grades": [12],
-                            "eligible_countries": ["USA"],
-                            "summary": "Ineligible for Grade 10 India.",
-                            "supporting_quote": "Senior USA Research Camp strictly for Grade 12 students in USA",
-                        }
-                    ]
-                }
-            return {"items": []}
-
+            return {
+                "what_it_is": {"value": "National CS Olympiad", "source_url": "https://valid-comp.example.org"},
+                "organizer": {"value": "CS India", "source_url": "https://valid-comp.example.org"},
+                "format": {"value": "Online test", "source_url": "https://valid-comp.example.org"},
+                "official_url": "https://valid-comp.example.org",
+                "past_editions": [
+                    {"year": 2024, "date": "March 10, 2024", "key_detail": "Round 1", "source_url": "https://valid-comp.example.org"},
+                    {"year": 2025, "date": "March 15, 2025", "key_detail": "Round 1", "source_url": "https://valid-comp.example.org"},
+                ],
+                "next_edition": {"status": "not_announced_yet", "window": "Not found, check official page", "source_url": "https://valid-comp.example.org"},
+                "deadline": {"value": "2099-01-01", "source_url": "https://valid-comp.example.org"},  # unbacked -> becomes Not found
+                "fee": {"value": "$99", "source_url": "https://valid-comp.example.org"},  # unbacked -> becomes Not found
+                "eligibility": {
+                    "status": "stated",
+                    "summary": "Grade 10 students in India",
+                    "eligible_grades": [10],
+                    "eligible_countries": ["India"],
+                    "source_url": "https://valid-comp.example.org",
+                },
+                "relevance_reason": "Fits your CS goal.",
+                "profile_building_value": "Strong Olympiad.",
+            }
         if "Field Overview" in system_prompt:
             return {
                 "title": "Field Overview",
@@ -292,7 +252,7 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
                 "roadmap": [
                     {
                         "month": "Month 1",
-                        "step": "Register for National CS Olympiad",
+                        "step": "Prepare for National CS Olympiad",
                         "how_to_achieve": "Practice algorithmic problems weekly.",
                         "source_url": "https://valid-comp.example.org",
                         "verified_on": date.today().isoformat(),
@@ -301,11 +261,10 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
             }
         raise AssertionError(f"Unexpected prompt: {system_prompt[:80]}")
 
-    monkeypatch.setattr("app.llm.researcher.tavily_search", fake_tavily)
-    monkeypatch.setattr("app.llm.researcher.firecrawl_scrape", fake_firecrawl)
+    monkeypatch.setattr("app.llm.dossier_researcher.tavily_search", fake_tavily)
+    monkeypatch.setattr("app.llm.dossier_researcher.firecrawl_scrape", fake_firecrawl)
     monkeypatch.setattr("app.llm.profiler.call_gemini_json", fake_llm)
-    monkeypatch.setattr("app.llm.planner.call_gemini_json", fake_llm)
-    monkeypatch.setattr("app.llm.researcher.call_gemini_json", fake_llm)
+    monkeypatch.setattr("app.llm.dossier_researcher.call_gemini_json", fake_llm)
     monkeypatch.setattr("app.llm.report_writer.call_gemini_json", fake_llm)
     monkeypatch.setattr("app.llm.graph.call_gemini_json", fake_llm)
 
@@ -317,7 +276,6 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
     assert len(reports) == 1
     sections = reports[0]["sections"]
 
-    # All 8 report sections present
     assert set(sections.keys()) == {
         "field_overview",
         "profile_analysis",
@@ -329,24 +287,23 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
         "roadmap",
     }
 
-    # Valid verified items present with source_url & verified_on
     assert len(sections["competitions"]) == 1
-    assert sections["competitions"][0]["name"] == "National CS Olympiad"
-    assert sections["competitions"][0]["source_url"] == "https://valid-comp.example.org"
-    assert sections["competitions"][0]["verified_on"] == date.today().isoformat()
+    comp = sections["competitions"][0]
+    assert comp["name"] == "National CS Olympiad"
+    assert comp["deadline"] == "Not found, check official page"
+    assert comp["fee"] == "Not found, check official page"
+    assert comp["dossier"]["next_edition"]["status"] == "expected"
+    assert comp["dossier"]["next_edition"]["window"].startswith("Expected, not announced")
+    assert len(comp["dossier"]["past_editions"]) == 2
+    assert sections["roadmap"][0]["deadline"] is None
 
     assert len(sections["colleges"]) == 1
     assert sections["colleges"][0]["name"] == "IIIT Example"
 
-    # All 4 violations + hallucinated college excluded from the report
     serialized = json.dumps(sections)
-    assert "Old Hackathon 2024" not in serialized
-    assert "dead-intern.example.org" not in serialized
-    assert "Unverified Missing Source Item" not in serialized
-    assert "Senior USA Research Camp" not in serialized
+    assert "UK Local Schools Comp" not in serialized
     assert "Invented Hallucinated University" not in serialized
 
-    # Prompt injection defense: scraped content wrapped in <scraped_page_data>
     assert len(captured_extraction_prompts) > 0
     for payload_str in captured_extraction_prompts:
         assert "<scraped_page_data>" in payload_str
@@ -463,18 +420,20 @@ def test_writer_drops_invented_url_and_roadmap_unlinked_item_has_no_deadline_or_
     from app.llm.graph import run_phase3_langgraph
     from app.llm.profiler import ProfilerOutput
 
+    from app.llm.dossier_researcher import FieldWithSource, VerifiedDossier
+
     future = (date.today() + timedelta(days=30)).isoformat()
-    verified_comp = _valid_candidate(
+    verified_dossier = VerifiedDossier(
+        category="competitions",
         name="Verified Comp",
+        official_url="https://verified.example.org/comp",
         source_url="https://verified.example.org/comp",
-        deadline=future,
-        fee="$25",
-        supporting_quote=f"Open to Grade 9-12 students in India. Deadline: {future}. Fee: $25.",
-        page_content=f"Verified Comp. Open to Grade 9-12 students in India. Deadline: {future}. Fee: $25.",
+        verified_on=date.today().isoformat(),
+        deadline=FieldWithSource(value=future, source_url="https://verified.example.org/comp"),
+        fee=FieldWithSource(value="$25", source_url="https://verified.example.org/comp"),
     )
 
-    monkeypatch.setattr("app.llm.graph.run_planner", lambda **kw: __import__("app.llm.planner", fromlist=["PlannerOutput"]).PlannerOutput(queries=[]))
-    monkeypatch.setattr("app.llm.graph.run_researcher", lambda **kw: [verified_comp])
+    monkeypatch.setattr("app.llm.graph.research_dossiers", lambda **kw: [verified_dossier])
     monkeypatch.setattr(
         "app.llm.report_writer.call_gemini_json",
         lambda system_prompt, user_payload, settings: (
@@ -832,9 +791,14 @@ def test_firecrawl_410_fails_job_with_no_report_and_not_counted_against_quota(
         },
     )
     monkeypatch.setattr(
-        "app.llm.planner.call_gemini_json",
-        lambda **kw: {"queries": [{"category": "competitions", "query": "CS olympiad India"}]},
+        "app.llm.dossier_researcher.call_gemini_json",
+        lambda system_prompt, user_payload, **kw: (
+            {"names": ["CS Olympiad"]}
+            if "Suggest 5 to 8" in system_prompt and user_payload.get("category") == "competitions"
+            else {"names": []}
+        ),
     )
+    monkeypatch.setattr("app.llm.memory_cache.get_embedding", lambda text, settings: [0.1] * 1536)
     monkeypatch.setattr(
         "app.llm.researcher.socket.getaddrinfo",
         lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
@@ -1226,11 +1190,10 @@ def test_in_flight_calls_bounded_by_per_page_timeout_and_no_new_calls_after_time
         },
     )
     monkeypatch.setattr(
-        "app.llm.planner.call_gemini_json",
-        lambda **kw: {
-            "queries": [{"category": "competitions", "query": f"CS comp {i}"} for i in range(4)]
-        },
+        "app.llm.dossier_researcher.call_gemini_json",
+        lambda system_prompt, **kw: {"names": ["CS Comp 0", "CS Comp 1"]} if "Suggest 5 to 8" in system_prompt else {},
     )
+    monkeypatch.setattr("app.llm.memory_cache.get_embedding", lambda text, settings: [0.1] * 1536)
     monkeypatch.setattr(
         "app.llm.researcher.socket.getaddrinfo",
         lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],

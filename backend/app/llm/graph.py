@@ -9,17 +9,17 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger("pb.graph")
 
 from app.config import Settings
+from app.db import get_pool
 from app.llm.gemini_client import LLMError, call_gemini_json
 from app.llm.dossier_researcher import VerifiedDossier, research_dossiers
-from app.llm.planner import PlannedQuery, run_planner
+from app.llm.planner import ResearchCategory
 from app.llm.profiler import ProfilerOutput
 from app.llm.report_writer import (
     FieldOverviewSection,
     ProfileAnalysisSection,
     run_basic_report_writer,
 )
-from app.llm.researcher import CandidateOpportunity, run_researcher
-from app.llm.verifier import VerifiedOpportunity, verify_candidates
+from app.llm.verifier import VerifiedOpportunity
 
 
 class CollegeRecommendation(BaseModel):
@@ -57,8 +57,6 @@ class _PipelineState(TypedDict, total=False):
     profiler_output: ProfilerOutput
     pii_names: list[str]
     pii_emails: list[str]
-    planned_queries: list[PlannedQuery]
-    candidates: list[CandidateOpportunity]
     verified_opportunities: list[VerifiedOpportunity]
     report_sections: FullReportSections
 
@@ -139,34 +137,11 @@ def run_phase3_langgraph(
         if deadline_monotonic is not None and time.monotonic() > deadline_monotonic:
             raise TimeoutError("Full report pipeline exceeded timeout")
 
-    def planner_node(state: _PipelineState) -> dict[str, Any]:
+    def dossier_research_node(state: _PipelineState) -> dict[str, Any]:
         _check_deadline()
         if on_step:
-            on_step("Planning research queries")
+            on_step("Researching verified dossiers")
         t0 = time.monotonic()
-        planned = run_planner(
-            sanitized_profile=state["sanitized_profile"],
-            profiler_output=state["profiler_output"],
-            settings=settings,
-            pii_names=state.get("pii_names"),
-            pii_emails=state.get("pii_emails"),
-        )
-        queries = planned.queries
-        if section_only in (
-            "competitions",
-            "internships",
-            "summer_programs",
-            "projects_and_research",
-            "colleges",
-        ):
-            queries = [q for q in queries if q.category == section_only]
-        logger.info("Funnel planner: queries=%d elapsed_s=%.2f", len(queries), time.monotonic() - t0)
-        return {"planned_queries": queries}
-
-    def researcher_node(state: _PipelineState) -> dict[str, Any]:
-        _check_deadline()
-        if on_step:
-            on_step("Researching live opportunities")
         prof = state.get("sanitized_profile") or {}
         profiler_out = state.get("profiler_output")
         target_fields = (
@@ -181,24 +156,39 @@ def run_phase3_langgraph(
             "goals": prof.get("goals") or "",
             "target_fields": target_fields,
         }
-        candidates = run_researcher(
-            queries=state.get("planned_queries", []),
+        all_cats: list[ResearchCategory] = [
+            "competitions",
+            "internships",
+            "summer_programs",
+            "projects_and_research",
+            "colleges",
+        ]
+        cats: list[ResearchCategory] = (
+            [section_only]  # type: ignore[list-item]
+            if section_only in all_cats
+            else all_cats
+        )
+
+        conn_factory = None
+        try:
+            pool = get_pool()
+            conn_factory = pool.connection
+        except Exception:
+            conn_factory = None
+
+        dossiers = research_dossiers(
+            categories=cats,
+            student_context=student_context,
             settings=settings,
+            pii_names=state.get("pii_names"),
+            pii_emails=state.get("pii_emails"),
             deadline_monotonic=deadline_monotonic,
             on_step=on_step,
-            student_context=student_context,
-        )
-        return {"candidates": candidates}
-
-    def verifier_node(state: _PipelineState) -> dict[str, Any]:
-        _check_deadline()
-        if on_step:
-            on_step("Verifying links, dates, and eligibility")
-        verified = verify_candidates(
-            state.get("candidates", []),
-            student_profile=state["sanitized_profile"],
+            conn_factory=conn_factory,
             today=today,
         )
+        verified = [dossier_to_verified_opportunity(d) for d in dossiers]
+        logger.info("Dossier research: verified=%d elapsed_s=%.2f", len(verified), time.monotonic() - t0)
         return {"verified_opportunities": verified}
 
     def writer_node(state: _PipelineState) -> dict[str, Any]:
@@ -289,15 +279,11 @@ def run_phase3_langgraph(
         return {"report_sections": sections}
 
     graph = StateGraph(_PipelineState)
-    graph.add_node("planner", planner_node)
-    graph.add_node("researcher", researcher_node)
-    graph.add_node("verifier", verifier_node)
+    graph.add_node("dossier_research", dossier_research_node)
     graph.add_node("writer", writer_node)
 
-    graph.add_edge(START, "planner")
-    graph.add_edge("planner", "researcher")
-    graph.add_edge("researcher", "verifier")
-    graph.add_edge("verifier", "writer")
+    graph.add_edge(START, "dossier_research")
+    graph.add_edge("dossier_research", "writer")
     graph.add_edge("writer", END)
 
     compiled = graph.compile()

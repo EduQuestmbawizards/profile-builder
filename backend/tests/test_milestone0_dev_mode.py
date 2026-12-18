@@ -200,15 +200,8 @@ def test_generate_mode_section_updates_only_requested_section(
         "app.llm.profiler.call_gemini_json",
         lambda **kw: {"structured_profile": {"academic_stage": "Grade 11"}, "needs_follow_up": False, "follow_up_questions": []},
     )
-    monkeypatch.setattr(
-        "app.llm.planner.call_gemini_json",
-        lambda **kw: {
-            "queries": [
-                {"category": "competitions", "query": "debate competition 2027"},
-                {"category": "internships", "query": "management internship 2027"},
-            ]
-        },
-    )
+    monkeypatch.setattr("app.llm.dossier_researcher.is_safe_public_url", lambda u: True)
+    monkeypatch.setattr("app.llm.memory_cache.get_embedding", lambda text, settings: [0.1] * 1536)
 
     seen_tavily_queries: list[str] = []
 
@@ -216,31 +209,37 @@ def test_generate_mode_section_updates_only_requested_section(
         seen_tavily_queries.append(query)
         return [{"url": "https://debate.example.edu/2027", "title": "Debate", "content": "..."}]
 
-    monkeypatch.setattr("app.llm.researcher.tavily_search", fake_tavily)
+    monkeypatch.setattr("app.llm.dossier_researcher.tavily_search", fake_tavily)
     monkeypatch.setattr(
-        "app.llm.researcher.firecrawl_scrape",
-        lambda url, settings: (True, f"Global Debate 2027 for Grade 11 in India. Deadline {future}."),
+        "app.llm.dossier_researcher.firecrawl_scrape",
+        lambda url, settings, deadline_monotonic=None: (
+            True,
+            f"Global Debate 2027 for Grade 11 in India. Deadline {future}.",
+        ),
     )
 
     def fake_llm(system_prompt, user_payload, settings, timeout_override=None):
-        if "Researcher extraction agent" in system_prompt:
+        if "Suggest 5 to 8" in system_prompt:
+            return {"names": ["Global Debate 2027"]}
+        if "research extraction agent" in system_prompt.lower():
             return {
-                "items": [
-                    {
-                        "name": "Global Debate 2027",
-                        "deadline": future,
-                        "fee": "Not announced / not found",
-                        "eligibility_summary": "Grade 11 in India",
-                        "eligible_grades": [11],
-                        "eligible_countries": ["India"],
-                        "summary": "Debate cup.",
-                        "supporting_quote": f"Global Debate 2027 for Grade 11 in India. Deadline {future}.",
-                        "deadline_quote": f"Deadline {future}.",
-                        "eligibility_quote": "Grade 11 in India.",
-                        "is_relevant": True,
-                        "relevance_reason": "Fits Debate.",
-                    }
-                ]
+                "what_it_is": {"value": "Debate cup", "source_url": "https://debate.example.edu/2027"},
+                "organizer": {"value": "Debate Org", "source_url": "https://debate.example.edu/2027"},
+                "format": {"value": "Team debate", "source_url": "https://debate.example.edu/2027"},
+                "official_url": "https://debate.example.edu/2027",
+                "past_editions": [],
+                "next_edition": {"status": "announced", "window": future, "source_url": "https://debate.example.edu/2027"},
+                "deadline": {"value": future, "source_url": "https://debate.example.edu/2027"},
+                "fee": {"value": "Not found, check official page", "source_url": "https://debate.example.edu/2027"},
+                "eligibility": {
+                    "status": "stated",
+                    "summary": "Grade 11 in India",
+                    "eligible_grades": [11],
+                    "eligible_countries": ["India"],
+                    "source_url": "https://debate.example.edu/2027",
+                },
+                "relevance_reason": "Fits Debate.",
+                "profile_building_value": "Builds speaking skills.",
             }
         if "Field Overview" in system_prompt:
             return {"title": "New Overview Should Not Overwrite", "theory": "X", "scope": "Y", "careers": []}
@@ -248,7 +247,7 @@ def test_generate_mode_section_updates_only_requested_section(
             return {"title": "New Analysis Should Not Overwrite", "strengths": [], "gaps": [], "summary": ""}
         return {"colleges": [], "roadmap": []}
 
-    monkeypatch.setattr("app.llm.researcher.call_gemini_json", fake_llm)
+    monkeypatch.setattr("app.llm.dossier_researcher.call_gemini_json", fake_llm)
     monkeypatch.setattr("app.llm.report_writer.call_gemini_json", fake_llm)
     monkeypatch.setattr("app.llm.graph.call_gemini_json", fake_llm)
 
@@ -258,8 +257,9 @@ def test_generate_mode_section_updates_only_requested_section(
     )
     assert res.status_code == 200
     assert '"type": "done"' in res.text
-    # Planner filtered to competitions only -> internship query never searched
-    assert seen_tavily_queries == ["debate competition 2027"]
+    # Only competitions queried
+    assert len(seen_tavily_queries) == 1
+    assert "Global Debate 2027" in seen_tavily_queries[0]
 
     reports = client.get(f"/api/students/{s_id}/reports", headers=headers).json()
     latest = reports[0]["sections"]

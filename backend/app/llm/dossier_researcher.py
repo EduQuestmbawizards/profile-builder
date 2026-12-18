@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from app.config import Settings
 from app.llm.dev_recorder import get_run_budget, record_or_replay, use_run_budget
 from app.llm.gemini_client import LLMError, call_gemini_json
+from app.llm.memory_cache import research_with_cache
 from app.llm.planner import ResearchCategory
 from app.llm.researcher import (
     _check_deadline,
@@ -550,9 +551,12 @@ def research_dossiers(
     pii_emails: list[str] | None = None,
     deadline_monotonic: float | None = None,
     on_step: Callable[[str], None] | None = None,
+    conn_factory: Callable[[], Any] | None = None,
+    today: date | None = None,
 ) -> list[VerifiedDossier]:
     """
     Unified dossier research interface supporting RESEARCH_APPROACH=grounded|tavily (default tavily).
+    Checks memory_cache (pb_opportunities & pb_facts) when conn_factory and OPENAI_EMBEDDING_MODEL are set.
     For each category: suggests 5-8 names only, then researches up to 3 per section.
     """
     approach = (settings.research_approach or "tavily").strip().lower()
@@ -576,19 +580,14 @@ def research_dossiers(
     if not tasks:
         return []
 
-    def _run_one(cat: ResearchCategory, nm: str) -> VerifiedDossier | None:
-        with use_run_budget(parent_budget):
-            if approach == "grounded":
-                return _research_one_grounded(
-                    category=cat,
-                    name=nm,
-                    student_context=student_context,
-                    settings=settings,
-                    pii_names=p_names,
-                    pii_emails=p_emails,
-                    deadline_monotonic=deadline_monotonic,
-                )
-            return _research_one_tavily(
+    country_key = str((student_context.get("countries") or ["India"])[0] if student_context.get("countries") else "India")
+    track_key = str((student_context.get("interests") or [""])[0] if student_context.get("interests") else "")
+    today_d = today or date.today()
+    edition_yr = today_d.year + 1
+
+    def _run_live_one(cat: ResearchCategory, nm: str) -> VerifiedDossier | None:
+        if approach == "grounded":
+            return _research_one_grounded(
                 category=cat,
                 name=nm,
                 student_context=student_context,
@@ -597,6 +596,58 @@ def research_dossiers(
                 pii_emails=p_emails,
                 deadline_monotonic=deadline_monotonic,
             )
+        return _research_one_tavily(
+            category=cat,
+            name=nm,
+            student_context=student_context,
+            settings=settings,
+            pii_names=p_names,
+            pii_emails=p_emails,
+            deadline_monotonic=deadline_monotonic,
+        )
+
+    def _run_one(cat: ResearchCategory, nm: str) -> VerifiedDossier | None:
+        with use_run_budget(parent_budget):
+            if conn_factory is not None and (settings.openai_embedding_model or "").strip():
+                try:
+                    with conn_factory() as conn:
+                        holder: dict[str, VerifiedDossier | None] = {"dossier": None}
+
+                        def _fetch_missing(_missing: list[str]) -> tuple[dict[str, Any], dict[str, tuple[str, str]]]:
+                            d = _run_live_one(cat, nm)
+                            holder["dossier"] = d
+                            if d is None:
+                                return {}, {}
+                            return (
+                                {"dossier": d.model_dump()},
+                                {
+                                    "deadline": (d.deadline.value, d.deadline.source_url),
+                                    "fee": (d.fee.value, d.fee.source_url),
+                                    "eligibility": (d.eligibility.summary, d.eligibility.source_url),
+                                    "what_it_is": (d.what_it_is.value, d.what_it_is.source_url),
+                                },
+                            )
+
+                        cached_data, _facts, c_status = research_with_cache(
+                            conn,
+                            opp_type=cat,
+                            name=nm,
+                            query_text=f"{cat} {nm} {country_key} {track_key}",
+                            edition_year=edition_yr,
+                            country=country_key,
+                            track=track_key,
+                            fetch_missing_fn=_fetch_missing,
+                            settings=settings,
+                        )
+                        if c_status == "hit" and isinstance(cached_data.get("dossier"), dict):
+                            return VerifiedDossier.model_validate(cached_data["dossier"])
+                        return holder["dossier"]
+                except LLMError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Cache lookup skipped for %s/%s: %s", cat, nm, exc)
+
+            return _run_live_one(cat, nm)
 
     max_workers = max(1, min(settings.research_max_workers, 4))
     executor = ThreadPoolExecutor(max_workers=max_workers)
