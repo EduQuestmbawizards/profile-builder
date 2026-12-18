@@ -237,3 +237,79 @@ def test_phase4_cache_case4_expired_deadline_reverified_while_fee_and_eligibilit
     assert facts2["deadline"].value == "2027-02-28"
     assert facts2["fee"].value == "$50"
     assert facts2["eligibility"].value == "Grade 11"
+
+
+def test_concurrent_opportunity_inserts_produce_single_row(db_url, db_conn):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    import psycopg
+    from app.llm.memory_cache import save_opportunity_and_facts
+
+    barrier = threading.Barrier(2)
+
+    def _worker(idx: int) -> str:
+        with psycopg.connect(db_url) as conn:
+            barrier.wait(timeout=5)
+            return save_opportunity_and_facts(
+                conn,
+                opp_type="competitions",
+                name="Concurrent Comp",
+                edition_year=2027,
+                country="India",
+                track="Management",
+                data={"name": "Concurrent Comp", "worker": idx},
+                embedding=_unit_vec(4),
+                facts={"deadline": ("2027-03-01", "https://concurrent.edu")},
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ids = list(pool.map(_worker, [1, 2]))
+
+    assert ids[0] == ids[1]
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS cnt FROM pb_opportunities WHERE lower(name) = 'concurrent comp'")
+        assert cur.fetchone()["cnt"] == 1
+        cur.execute("SELECT COUNT(*) AS cnt FROM pb_facts WHERE opportunity_id = %s", (ids[0],))
+        assert cur.fetchone()["cnt"] == 1
+
+
+def test_no_student_specific_fields_or_pii_written_to_cache_tables(db_conn):
+    import json
+    from app.llm.memory_cache import save_opportunity_and_facts
+
+    opp_id = save_opportunity_and_facts(
+        db_conn,
+        opp_type="competitions",
+        name="Public Comp",
+        edition_year=2027,
+        country="India",
+        track="Debate",
+        data={
+            "name": "Public Comp",
+            "relevance_reason": "Fits Aarav Sharma's Debate goal",
+            "profile_building_value": "Great for Aarav",
+            "student_email": "aarav@example.com",
+            "dossier": {
+                "name": "Public Comp",
+                "relevance_reason": "Nested student text",
+                "profile_building_value": "Nested student value",
+                "guardian_name": "Meera Sharma",
+            },
+        },
+        embedding=_unit_vec(5),
+        facts={"deadline": ("2027-04-01", "https://public.edu")},
+    )
+
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT data FROM pb_opportunities WHERE id = %s", (opp_id,))
+        saved_data = json.dumps(cur.fetchone()["data"])
+        cur.execute("SELECT field, value FROM pb_facts WHERE opportunity_id = %s", (opp_id,))
+        saved_facts = json.dumps(cur.fetchall())
+
+    for blob in (saved_data, saved_facts):
+        low = blob.lower()
+        assert "relevance_reason" not in low
+        assert "profile_building_value" not in low
+        assert "aarav" not in low
+        assert "meera" not in low
+        assert "student_email" not in low

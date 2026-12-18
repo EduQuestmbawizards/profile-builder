@@ -618,13 +618,20 @@ def research_dossiers(
                             holder["dossier"] = d
                             if d is None:
                                 return {}, {}
+                            public_dossier = d.model_dump(
+                                exclude={"relevance_reason", "profile_building_value"}
+                            )
                             return (
-                                {"dossier": d.model_dump()},
+                                {"dossier": public_dossier},
                                 {
                                     "deadline": (d.deadline.value, d.deadline.source_url),
                                     "fee": (d.fee.value, d.fee.source_url),
                                     "eligibility": (d.eligibility.summary, d.eligibility.source_url),
                                     "what_it_is": (d.what_it_is.value, d.what_it_is.source_url),
+                                    "past_editions": (
+                                        json.dumps([e.model_dump() for e in d.past_editions]),
+                                        d.official_url,
+                                    ),
                                 },
                             )
 

@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -27,7 +28,33 @@ FACT_TTL_DAYS: dict[str, int] = {
     "what_it_is": 180,
     "organizer": 180,
     "format": 180,
+    "past_editions": 180,
 }
+
+_STUDENT_SPECIFIC_KEYS = frozenset(
+    {
+        "relevance_reason",
+        "profile_building_value",
+        "student_id",
+        "student_name",
+        "student_email",
+        "guardian_name",
+        "guardian_email",
+    }
+)
+
+
+def strip_student_specific_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """Ensure no student-specific text or PII is written into shared cache tables."""
+    cleaned: dict[str, Any] = {}
+    for k, v in (data or {}).items():
+        if k in _STUDENT_SPECIFIC_KEYS:
+            continue
+        if isinstance(v, dict):
+            cleaned[k] = strip_student_specific_fields(v)
+        else:
+            cleaned[k] = v
+    return cleaned
 
 
 @dataclass
@@ -105,10 +132,26 @@ def get_embedding(text: str, settings: Settings) -> list[float]:
     return vec
 
 
-def _has_pgvector(conn: psycopg.Connection[Any]) -> bool:
+def _vector_schema(conn: psycopg.Connection[Any]) -> str | None:
+    """Return the schema where pgvector is installed (e.g. 'extensions' or 'public'), or None."""
     with conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
-        return bool(cur.fetchone())
+        cur.execute(
+            """
+            SELECT n.nspname
+            FROM pg_extension e
+            JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname = 'vector'
+            """
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        schema = str(row["nspname"] if isinstance(row, dict) else row[0])
+        return schema if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", schema) else None
+
+
+def _has_pgvector(conn: psycopg.Connection[Any]) -> bool:
+    return _vector_schema(conn) is not None
 
 
 def lookup_cached_opportunity(
@@ -155,12 +198,14 @@ def lookup_cached_opportunity(
         if matched_row:
             match_type = "exact"
         elif query_embedding is not None:
-            if _has_pgvector(conn):
+            vec_schema = _vector_schema(conn)
+            if vec_schema:
                 vec_lit = "[" + ",".join(f"{x:.8f}" for x in query_embedding) + "]"
+                op = f"OPERATOR({vec_schema}.<=>)"
                 cur.execute(
-                    """
+                    f"""
                     SELECT id::text, type, name, edition_year, country, track, data,
-                           1 - (embedding <=> %s::vector) AS sim
+                           1 - (embedding {op} %s::{vec_schema}.vector) AS sim
                     FROM pb_opportunities
                     WHERE embedding IS NOT NULL
                       AND type = %s
@@ -168,7 +213,7 @@ def lookup_cached_opportunity(
                       AND COALESCE(edition_year, 0) = %s
                       AND COALESCE(lower(country), '') = %s
                       AND lower(track) = %s
-                    ORDER BY embedding <=> %s::vector ASC
+                    ORDER BY embedding {op} %s::{vec_schema}.vector ASC
                     LIMIT 1
                     """,
                     (vec_lit, opp_type, norm_name, yr_val, norm_country, norm_track, vec_lit),
@@ -284,7 +329,8 @@ def save_opportunity_and_facts(
     if embedding is not None and len(embedding) != EMBEDDING_DIMENSIONS:
         raise ValueError(f"Expected {EMBEDDING_DIMENSIONS}-dim embedding, got {len(embedding)}")
 
-    has_vec = _has_pgvector(conn)
+    vec_schema = _vector_schema(conn)
+    has_vec = vec_schema is not None
     emb_param: Any = None
     if embedding is not None:
         emb_param = (
@@ -293,82 +339,68 @@ def save_opportunity_and_facts(
             else [float(x) for x in embedding]
         )
 
+    public_data = strip_student_specific_fields(data)
+    cast = f"::{vec_schema}.vector" if vec_schema else "::float8[]"
+
     with conn.transaction():
         with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """
-                SELECT id::text FROM pb_opportunities
-                WHERE type = %s
-                  AND lower(name) = %s
-                  AND COALESCE(edition_year, 0) = %s
-                  AND COALESCE(lower(country), '') = %s
-                  AND lower(track) = %s
-                LIMIT 1
-                """,
-                (opp_type, name.strip().lower(), edition_year or 0, country.strip().lower(), track.strip().lower()),
-            )
-            existing = cur.fetchone()
-            if existing:
-                opp_id = existing["id"]
-                if emb_param is not None:
-                    cast = "::vector" if has_vec else "::float8[]"
-                    cur.execute(
-                        f"UPDATE pb_opportunities SET data = %s::jsonb, embedding = %s{cast}, updated_at = now() WHERE id = %s",
-                        (psycopg.types.json.Jsonb(data), emb_param, opp_id),
-                    )
-                else:
-                    cur.execute(
-                        "UPDATE pb_opportunities SET data = %s::jsonb, updated_at = now() WHERE id = %s",
-                        (psycopg.types.json.Jsonb(data), opp_id),
-                    )
+            if emb_param is not None:
+                cur.execute(
+                    f"""
+                    INSERT INTO pb_opportunities (type, name, edition_year, country, track, data, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s{cast})
+                    ON CONFLICT (type, lower(name), COALESCE(edition_year, 0), COALESCE(lower(country), ''), lower(track))
+                    DO UPDATE SET
+                        data = EXCLUDED.data,
+                        embedding = COALESCE(EXCLUDED.embedding, pb_opportunities.embedding),
+                        updated_at = now()
+                    RETURNING id::text
+                    """,
+                    (
+                        opp_type,
+                        name.strip(),
+                        edition_year,
+                        country.strip(),
+                        track.strip(),
+                        psycopg.types.json.Jsonb(public_data),
+                        emb_param,
+                    ),
+                )
             else:
-                if emb_param is not None:
-                    cast = "::vector" if has_vec else "::float8[]"
-                    cur.execute(
-                        f"""
-                        INSERT INTO pb_opportunities (type, name, edition_year, country, track, data, embedding)
-                        VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s{cast})
-                        RETURNING id::text
-                        """,
-                        (
-                            opp_type,
-                            name.strip(),
-                            edition_year,
-                            country.strip(),
-                            track.strip(),
-                            psycopg.types.json.Jsonb(data),
-                            emb_param,
-                        ),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        INSERT INTO pb_opportunities (type, name, edition_year, country, track, data)
-                        VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                        RETURNING id::text
-                        """,
-                        (
-                            opp_type,
-                            name.strip(),
-                            edition_year,
-                            country.strip(),
-                            track.strip(),
-                            psycopg.types.json.Jsonb(data),
-                        ),
-                    )
-                opp_id = cur.fetchone()["id"]
+                cur.execute(
+                    """
+                    INSERT INTO pb_opportunities (type, name, edition_year, country, track, data)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (type, lower(name), COALESCE(edition_year, 0), COALESCE(lower(country), ''), lower(track))
+                    DO UPDATE SET
+                        data = EXCLUDED.data,
+                        updated_at = now()
+                    RETURNING id::text
+                    """,
+                    (
+                        opp_type,
+                        name.strip(),
+                        edition_year,
+                        country.strip(),
+                        track.strip(),
+                        psycopg.types.json.Jsonb(public_data),
+                    ),
+                )
+            opp_id = cur.fetchone()["id"]
 
             for field_name, (val, src_url) in facts.items():
                 ttl = fact_ttl_days(field_name)
                 expires_at = now_dt + timedelta(days=ttl)
                 cur.execute(
-                    "DELETE FROM pb_facts WHERE opportunity_id = %s AND field = %s",
-                    (opp_id, field_name),
-                )
-                cur.execute(
                     """
                     INSERT INTO pb_facts (opportunity_id, field, value, source_url, verified_at, expires_at)
                     VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (opportunity_id, field)
+                    DO UPDATE SET
+                        value = EXCLUDED.value,
+                        source_url = EXCLUDED.source_url,
+                        verified_at = EXCLUDED.verified_at,
+                        expires_at = EXCLUDED.expires_at
                     """,
                     (opp_id, field_name, val, src_url, now_dt, expires_at),
                 )
