@@ -234,3 +234,29 @@ class RoadmapTaskResponse(BaseModel):
     opportunity_id: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class CounsellorReportUpdateRequest(BaseModel):
+    sections: dict[str, Any]
+
+
+class CounsellorNoteCreateRequest(BaseModel):
+    body: str = Field(..., min_length=1, max_length=4000)
+
+
+class CounsellorNoteResponse(BaseModel):
+    id: str
+    counsellor_id: str
+    student_id: str
+    body: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class UpcomingDeadlineItem(BaseModel):
+    student_id: str
+    student_name: str
+    source: str  # roadmap | report
+    title: str
+    due_date: str
+    status: str = "upcoming"

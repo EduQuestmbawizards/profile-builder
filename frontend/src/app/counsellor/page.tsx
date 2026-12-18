@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Copy, Check } from "lucide-react";
@@ -100,7 +101,10 @@ export default function CounsellorDashboardPage() {
   return (
     <AppShell
       user={user}
-      navItems={[{ label: "Students & Invites", href: "/counsellor", active: true }]}
+      navItems={[
+        { label: "Students & Invites", href: "/counsellor", active: true },
+        { label: "Upcoming Deadlines", href: "/counsellor/deadlines" },
+      ]}
     >
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -177,9 +181,17 @@ export default function CounsellorDashboardPage() {
                       <p className="text-sm font-medium text-slate-900">{s.name}</p>
                       <p className="text-xs text-slate-500">{s.email}</p>
                     </div>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 capitalize">
-                      Consent: {s.consent_status}
-                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 capitalize">
+                        Consent: {s.consent_status}
+                      </span>
+                      <Link
+                        href={`/counsellor/students/${s.id}`}
+                        className="text-xs font-medium text-blue-700 underline"
+                      >
+                        Open Workspace
+                      </Link>
+                    </div>
                   </div>
                 ))}
               </div>

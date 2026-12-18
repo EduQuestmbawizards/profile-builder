@@ -537,3 +537,69 @@ export interface RoadmapTaskData {
   created_at: string;
   updated_at: string;
 }
+
+
+export interface CounsellorNoteData {
+  id: string;
+  counsellor_id: string;
+  student_id: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpcomingDeadlineData {
+  student_id: string;
+  student_name: string;
+  source: string;
+  title: string;
+  due_date: string;
+  status: string;
+}
+
+export const counsellorApi = {
+  getStudentDetail: (accessToken: string, studentId: string) =>
+    apiRequest<{
+      student: Record<string, unknown>;
+      profile: Record<string, unknown> | null;
+      reports: StudentReportData[];
+      roadmap: RoadmapTaskData[];
+      notes: CounsellorNoteData[];
+    }>(`/api/counsellor/students/${studentId}`, { method: "GET" }, accessToken),
+
+  updateReportSections: (
+    accessToken: string,
+    studentId: string,
+    reportId: string,
+    sections: Record<string, unknown>
+  ) =>
+    apiRequest<StudentReportData>(
+      `/api/counsellor/students/${studentId}/reports/${reportId}`,
+      { method: "PUT", body: JSON.stringify({ sections }) },
+      accessToken
+    ),
+
+  publishReport: (accessToken: string, studentId: string, reportId: string) =>
+    apiRequest<StudentReportData>(
+      `/api/counsellor/students/${studentId}/reports/${reportId}/publish`,
+      { method: "POST" },
+      accessToken
+    ),
+
+  createNote: (accessToken: string, studentId: string, body: string) =>
+    apiRequest<CounsellorNoteData>(
+      `/api/counsellor/students/${studentId}/notes`,
+      { method: "POST", body: JSON.stringify({ body }) },
+      accessToken
+    ),
+
+  deleteNote: (accessToken: string, studentId: string, noteId: string) =>
+    apiRequest<void>(
+      `/api/counsellor/students/${studentId}/notes/${noteId}`,
+      { method: "DELETE" },
+      accessToken
+    ),
+
+  listDeadlines: (accessToken: string) =>
+    apiRequest<UpcomingDeadlineData[]>("/api/counsellor/deadlines", { method: "GET" }, accessToken),
+};
