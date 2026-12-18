@@ -128,6 +128,7 @@ export default function StudentDashboardPage() {
       navItems={[
         { label: "Overview", href: "/student", active: true },
         { label: "Onboarding", href: "/student/onboarding" },
+        { label: "Roadmap", href: "/student/roadmap" },
       ]}
     >
       <div className="space-y-6">
@@ -278,16 +279,26 @@ export default function StudentDashboardPage() {
                             <strong>Deadline:</strong> {item.deadline} · <strong>Fee:</strong> {item.fee} ·{" "}
                             <strong>Eligibility:</strong> {item.eligibility}
                           </p>
-                          {item.source_url.startsWith("https://") && (
-                            <a
-                              href={item.source_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-block text-xs font-medium text-slate-900 underline"
-                            >
-                              Official source
-                            </a>
-                          )}
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            {item.source_url.startsWith("https://") && (
+                              <a
+                                href={item.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-block text-xs font-medium text-slate-900 underline"
+                              >
+                                Official source
+                              </a>
+                            )}
+                            {latestReport && (
+                              <Link
+                                href={`/student/items?reportId=${encodeURIComponent(latestReport.id)}&category=${encodeURIComponent(sec.key)}&index=${idx}`}
+                                className="inline-block text-xs font-medium text-blue-700 underline"
+                              >
+                                Details & Ask AI
+                              </Link>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>

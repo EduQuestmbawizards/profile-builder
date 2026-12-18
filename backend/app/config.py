@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     full_report_timeout_seconds: int = 300
     report_rate_limit_cooldown_seconds: int = 30
     report_rate_limit_hourly_max: int = 5
+    ask_ai_rate_limit_window_seconds: int = 60
+    ask_ai_rate_limit_max_requests: int = 10
 
     model_config = SettingsConfigDict(
         env_file=".env",

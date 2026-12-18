@@ -469,4 +469,71 @@ export const studentApi = {
 
   listReports: (accessToken: string, studentId: string) =>
     apiRequest<StudentReportData[]>(`/api/students/${studentId}/reports`, { method: "GET" }, accessToken),
+
+  getReportItem: (
+    accessToken: string,
+    studentId: string,
+    reportId: string,
+    category: string,
+    itemIndex: number
+  ) =>
+    apiRequest<{ report_id: string; category: string; item_index: number; item: Record<string, unknown> }>(
+      `/api/students/${studentId}/reports/${reportId}/items/${category}/${itemIndex}`,
+      { method: "GET" },
+      accessToken
+    ),
+
+  askReportItem: (
+    accessToken: string,
+    studentId: string,
+    reportId: string,
+    category: string,
+    itemIndex: number,
+    question: string
+  ) =>
+    apiRequest<{ answer: string; sources: string[]; cache_status: string }>(
+      `/api/students/${studentId}/reports/${reportId}/items/${category}/${itemIndex}/ask`,
+      { method: "POST", body: JSON.stringify({ question }) },
+      accessToken
+    ),
+
+  listRoadmap: (accessToken: string, studentId: string) =>
+    apiRequest<RoadmapTaskData[]>(`/api/students/${studentId}/roadmap`, { method: "GET" }, accessToken),
+
+  createRoadmapTask: (
+    accessToken: string,
+    studentId: string,
+    payload: { title: string; due_date?: string | null; status?: "todo" | "in_progress" | "done" }
+  ) =>
+    apiRequest<RoadmapTaskData>(
+      `/api/students/${studentId}/roadmap`,
+      { method: "POST", body: JSON.stringify(payload) },
+      accessToken
+    ),
+
+  updateRoadmapTask: (
+    accessToken: string,
+    studentId: string,
+    taskId: string,
+    payload: { title?: string; due_date?: string | null; status?: "todo" | "in_progress" | "done" }
+  ) =>
+    apiRequest<RoadmapTaskData>(
+      `/api/students/${studentId}/roadmap/${taskId}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      accessToken
+    ),
+
+  deleteRoadmapTask: (accessToken: string, studentId: string, taskId: string) =>
+    apiRequest<void>(`/api/students/${studentId}/roadmap/${taskId}`, { method: "DELETE" }, accessToken),
 };
+
+export interface RoadmapTaskData {
+  id: string;
+  student_id: string;
+  title: string;
+  due_date: string | null;
+  status: "todo" | "in_progress" | "done";
+  opportunity_id: string | null;
+  created_at: string;
+  updated_at: string;
+}

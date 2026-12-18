@@ -200,3 +200,37 @@ class AdminAuditLogListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class AskItemRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=600)
+
+
+class AskItemResponse(BaseModel):
+    answer: str
+    sources: list[str] = Field(default_factory=list)
+    cache_status: str = "miss"
+
+
+class RoadmapTaskCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=240)
+    due_date: str | None = None
+    status: Literal["todo", "in_progress", "done"] = "todo"
+    opportunity_id: str | None = None
+
+
+class RoadmapTaskUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=240)
+    due_date: str | None = None
+    status: Literal["todo", "in_progress", "done"] | None = None
+
+
+class RoadmapTaskResponse(BaseModel):
+    id: str
+    student_id: str
+    title: str
+    due_date: str | None = None
+    status: Literal["todo", "in_progress", "done"]
+    opportunity_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
