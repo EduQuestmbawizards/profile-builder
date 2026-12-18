@@ -18,10 +18,12 @@ def _call_openai_json(
     system_prompt: str,
     user_payload: dict[str, Any],
     settings: Settings,
+    timeout_override: float | None = None,
 ) -> dict[str, Any]:
     if not settings.openai_api_key:
         raise LLMError("OPENAI_API_KEY is not configured")
 
+    req_timeout = float(timeout_override if timeout_override is not None else settings.llm_timeout_seconds)
     url = "https://api.openai.com/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {settings.openai_api_key}",
@@ -38,7 +40,7 @@ def _call_openai_json(
     }
 
     try:
-        res = httpx.post(url, headers=headers, json=body, timeout=float(settings.llm_timeout_seconds))
+        res = httpx.post(url, headers=headers, json=body, timeout=req_timeout)
         res.raise_for_status()
         data = res.json()
         text = data["choices"][0]["message"]["content"]
@@ -59,6 +61,7 @@ def call_gemini_json(
     system_prompt: str,
     user_payload: dict[str, Any],
     settings: Settings,
+    timeout_override: float | None = None,
 ) -> dict[str, Any]:
     """Call configured LLM provider (gemini or openai) and parse a JSON object response."""
     provider = settings.llm_provider.strip().lower()
@@ -67,12 +70,14 @@ def call_gemini_json(
             system_prompt=system_prompt,
             user_payload=user_payload,
             settings=settings,
+            timeout_override=timeout_override,
         )
     if provider != "gemini":
         raise LLMError(f"Unsupported LLM provider: {settings.llm_provider}")
     if not settings.gemini_api_key:
         raise LLMError("GEMINI_API_KEY is not configured")
 
+    req_timeout = float(timeout_override if timeout_override is not None else settings.llm_timeout_seconds)
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
@@ -93,7 +98,7 @@ def call_gemini_json(
     }
 
     try:
-        res = httpx.post(url, json=body, timeout=float(settings.llm_timeout_seconds))
+        res = httpx.post(url, json=body, timeout=req_timeout)
         res.raise_for_status()
         data = res.json()
         text = data["candidates"][0]["content"]["parts"][0]["text"]

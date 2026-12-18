@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,6 +9,20 @@ from app.db import close_pool
 from app.routers import admin, auth, consent, counsellor, students
 
 
+def _configure_logging() -> None:
+    """Configure the 'pb' logger hierarchy idempotently for uvicorn."""
+    pb_logger = logging.getLogger("pb")
+    pb_logger.setLevel(logging.INFO)
+    pb_logger.propagate = False
+    if not pb_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setLevel(logging.INFO)
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s")
+        )
+        pb_logger.addHandler(handler)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
@@ -15,6 +30,7 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    _configure_logging()
     settings = get_settings()
     app = FastAPI(
         title="AI Profile Builder API",

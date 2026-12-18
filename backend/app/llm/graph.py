@@ -104,6 +104,7 @@ def run_phase3_langgraph(
         _check_deadline()
         if on_step:
             on_step("Planning research queries")
+        t0 = time.monotonic()
         planned = run_planner(
             sanitized_profile=state["sanitized_profile"],
             profiler_output=state["profiler_output"],
@@ -111,7 +112,7 @@ def run_phase3_langgraph(
             pii_names=state.get("pii_names"),
             pii_emails=state.get("pii_emails"),
         )
-        logger.info("Funnel planner: queries=%d", len(planned.queries))
+        logger.info("Funnel planner: queries=%d elapsed_s=%.2f", len(planned.queries), time.monotonic() - t0)
         return {"planned_queries": planned.queries}
 
     def researcher_node(state: _PipelineState) -> dict[str, Any]:
@@ -122,6 +123,7 @@ def run_phase3_langgraph(
             queries=state.get("planned_queries", []),
             settings=settings,
             deadline_monotonic=deadline_monotonic,
+            on_step=on_step,
         )
         return {"candidates": candidates}
 
@@ -140,6 +142,7 @@ def run_phase3_langgraph(
         _check_deadline()
         if on_step:
             on_step("Writing full report")
+        t0 = time.monotonic()
         basic = run_basic_report_writer(
             sanitized_payload=state["sanitized_profile"],
             profiler_output=state["profiler_output"],
@@ -219,6 +222,7 @@ def run_phase3_langgraph(
             colleges=colleges,
             roadmap=roadmap,
         )
+        logger.info("Funnel writer: elapsed_s=%.2f", time.monotonic() - t0)
         return {"report_sections": sections}
 
     graph = StateGraph(_PipelineState)

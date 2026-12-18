@@ -3,7 +3,10 @@ import logging
 import socket
 import threading
 import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
+from typing import Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -28,23 +31,29 @@ def reset_daily_search_quota() -> None:
 
 
 def get_daily_search_count() -> int:
-    """Return today's recorded successful external search/scrape calls."""
+    """Return today's recorded successful/in-flight external search/scrape calls."""
     today_key = date.today().isoformat()
     with _quota_lock:
         return _daily_search_counts.get(today_key, 0)
 
 
-def _check_search_quota(settings: Settings) -> None:
+def _reserve_search_quota(settings: Settings) -> None:
+    """Atomically reserve one quota slot under _quota_lock."""
     today_key = date.today().isoformat()
     with _quota_lock:
-        if _daily_search_counts.get(today_key, 0) >= settings.daily_search_call_limit:
+        used = _daily_search_counts.get(today_key, 0)
+        if used >= settings.daily_search_call_limit:
             raise LLMError("Daily research call limit reached")
+        _daily_search_counts[today_key] = used + 1
 
 
-def _record_search_call() -> None:
+def _release_search_quota() -> None:
+    """Release one reserved quota slot when a call fails with 4xx/5xx or exception."""
     today_key = date.today().isoformat()
     with _quota_lock:
-        _daily_search_counts[today_key] = _daily_search_counts.get(today_key, 0) + 1
+        used = _daily_search_counts.get(today_key, 0)
+        if used > 0:
+            _daily_search_counts[today_key] = used - 1
 
 
 def is_safe_public_url(url: str) -> bool:
@@ -85,6 +94,20 @@ def is_safe_public_url(url: str) -> bool:
         ):
             return False
     return True
+
+
+def _check_deadline(deadline_monotonic: float | None) -> None:
+    if deadline_monotonic is not None and time.monotonic() > deadline_monotonic:
+        raise TimeoutError("Researcher exceeded pipeline timeout")
+
+
+def _effective_timeout(base_timeout: float, deadline_monotonic: float | None) -> float:
+    if deadline_monotonic is None:
+        return base_timeout
+    remaining = deadline_monotonic - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Researcher exceeded pipeline timeout")
+    return min(base_timeout, remaining)
 
 
 class CandidateOpportunity(BaseModel):
@@ -131,27 +154,39 @@ Return JSON:
 }"""
 
 
-def tavily_search(query: str, settings: Settings) -> list[dict[str, str]]:
+def tavily_search(
+    query: str,
+    settings: Settings,
+    *,
+    deadline_monotonic: float | None = None,
+) -> list[dict[str, str]]:
     """Search the web using Tavily API and return [{url, title, content}]."""
     if not settings.tavily_api_key:
         raise LLMError("TAVILY_API_KEY is not configured")
 
-    _check_search_quota(settings)
-    res = httpx.post(
-        "https://api.tavily.com/search",
-        json={
-            "api_key": settings.tavily_api_key,
-            "query": query,
-            "max_results": 3,
-            "search_depth": "basic",
-        },
-        timeout=float(settings.search_timeout_seconds),
-        follow_redirects=False,
-    )
-    if res.status_code >= 400:
-        logger.warning("Tavily search returned HTTP %s", res.status_code)
-        res.raise_for_status()
-    _record_search_call()
+    timeout_val = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
+    _reserve_search_quota(settings)
+    try:
+        res = httpx.post(
+            "https://api.tavily.com/search",
+            json={
+                "api_key": settings.tavily_api_key,
+                "query": query,
+                "max_results": 3,
+                "search_depth": "basic",
+            },
+            timeout=timeout_val,
+            follow_redirects=False,
+        )
+        if res.status_code >= 400:
+            _release_search_quota()
+            logger.warning("Tavily search returned HTTP %s", res.status_code)
+            res.raise_for_status()
+    except Exception:
+        # Release only if not already released on >=400
+        if "res" not in locals() or getattr(res, "status_code", 0) < 400:
+            _release_search_quota()
+        raise
 
     data = res.json()
     results: list[dict[str, str]] = []
@@ -168,20 +203,26 @@ def tavily_search(query: str, settings: Settings) -> list[dict[str, str]]:
     return results
 
 
-def firecrawl_scrape(url: str, settings: Settings) -> tuple[bool, str]:
+def _scrape_with_host_status(
+    url: str,
+    settings: Settings,
+    *,
+    deadline_monotonic: float | None = None,
+) -> tuple[bool, str, bool]:
     """
-    Read an official page via Firecrawl v2 API after validating the target URL against SSRF.
-    Raises LLMError on fatal API errors (401, 402, 403, 410, 429).
-    Returns (is_reachable, markdown_content). Does not count 4xx/5xx against daily quota.
+    Internal Firecrawl v2 scraper returning (is_reachable, markdown, transient_host_failure).
+    transient_host_failure is True ONLY on timeout, network/SSL error, or 5xx (never on 404/content).
     """
     if not settings.firecrawl_api_key:
         raise LLMError("FIRECRAWL_API_KEY is not configured")
-    if not is_safe_public_url(url):
-        host = urlparse(url).netloc
-        logger.warning("Blocked unsafe or non-public URL host=%s", host)
-        return False, ""
 
-    _check_search_quota(settings)
+    host = urlparse(url).netloc.lower()
+    if not is_safe_public_url(url):
+        logger.warning("Blocked unsafe or non-public URL host=%s", host)
+        return False, "", False
+
+    timeout_val = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
+    _reserve_search_quota(settings)
     try:
         res = httpx.post(
             "https://api.firecrawl.dev/v2/scrape",
@@ -190,15 +231,16 @@ def firecrawl_scrape(url: str, settings: Settings) -> tuple[bool, str]:
                 "Content-Type": "application/json",
             },
             json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
-            timeout=float(settings.search_timeout_seconds),
+            timeout=timeout_val,
             follow_redirects=False,
         )
     except Exception:
-        host = urlparse(url).netloc
+        _release_search_quota()
         logger.warning("Firecrawl request error for host=%s", host)
-        return False, ""
+        return False, "", True
 
     if res.status_code >= 400:
+        _release_search_quota()
         err_code = ""
         try:
             err_code = str(res.json().get("code") or "")
@@ -215,33 +257,38 @@ def firecrawl_scrape(url: str, settings: Settings) -> tuple[bool, str]:
             "Firecrawl non-fatal error status=%s code=%s host=%s",
             res.status_code,
             err_code or "unknown",
-            urlparse(url).netloc,
+            host,
         )
-        return False, ""
+        return False, "", res.status_code >= 500
 
-    _record_search_call()
     if len(res.content) > _MAX_RESPONSE_BYTES:
-        return False, ""
+        return False, "", False
 
     try:
         payload = res.json()
     except Exception:
-        return False, ""
+        return False, "", False
 
     if not payload.get("success", True):
-        return False, ""
+        return False, "", False
     data = payload.get("data") or {}
     if not isinstance(data, dict):
-        return False, ""
+        return False, "", False
     markdown = str(data.get("markdown") or "").strip()
     if not markdown:
-        return False, ""
-    return True, markdown[:12000]
+        return False, "", False
+    return True, markdown[:12000], False
 
 
-def _check_deadline(deadline_monotonic: float | None) -> None:
-    if deadline_monotonic is not None and time.monotonic() > deadline_monotonic:
-        raise TimeoutError("Researcher exceeded pipeline timeout")
+def firecrawl_scrape(
+    url: str,
+    settings: Settings,
+    *,
+    deadline_monotonic: float | None = None,
+) -> tuple[bool, str]:
+    """Public Firecrawl v2 scraper returning (is_reachable, markdown)."""
+    ok, md, _ = _scrape_with_host_status(url, settings, deadline_monotonic=deadline_monotonic)
+    return ok, md
 
 
 def run_researcher(
@@ -249,57 +296,140 @@ def run_researcher(
     queries: list[PlannedQuery],
     settings: Settings,
     deadline_monotonic: float | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> list[CandidateOpportunity]:
-    """Execute Tavily search + Firecrawl v2 page reading and extract candidate opportunities."""
-    candidates: list[CandidateOpportunity] = []
-    seen_urls: set[str] = set()
+    """
+    Execute Tavily queries in parallel, then Firecrawl v2 + LLM extraction in parallel
+    using a bounded ThreadPoolExecutor. Respects per-section and per-run caps, host skipping
+    on transient errors, atomic quota reservation, and deadline cancellation.
+    """
+    if not queries:
+        return []
+
+    max_workers = max(1, settings.research_max_workers)
+
+    # Phase A: Parallel Tavily search
+    t0_tavily = time.monotonic()
+    _check_deadline(deadline_monotonic)
     tavily_hits = 0
-    pages_attempted = 0
-    pages_fetched_ok = 0
+    hits_by_query: list[tuple[PlannedQuery, list[dict[str, str]]]] = []
 
-    for pq in queries:
-        _check_deadline(deadline_monotonic)
-        try:
-            hits = tavily_search(pq.query, settings)
-            tavily_hits += len(hits)
-        except LLMError:
-            raise
-        except Exception as exc:
-            logger.warning("Tavily search failed for category=%s: %s", pq.category, exc)
-            continue
-
-        for hit in hits[:2]:
+    executor = ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        fut_to_pq = {
+            executor.submit(
+                tavily_search,
+                pq.query,
+                settings,
+                deadline_monotonic=deadline_monotonic,
+            ): pq
+            for pq in queries
+        }
+        for fut in as_completed(fut_to_pq):
             _check_deadline(deadline_monotonic)
+            pq = fut_to_pq[fut]
+            try:
+                hits = fut.result()
+                tavily_hits += len(hits)
+                hits_by_query.append((pq, hits))
+            except (LLMError, TimeoutError):
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
+            except Exception as exc:
+                logger.warning("Tavily search failed for category=%s: %s", pq.category, exc)
+    except Exception:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        executor.shutdown(wait=False)
+    tavily_elapsed = time.monotonic() - t0_tavily
+
+    # Deduplicate and enforce max_urls_per_section and max_pages_per_run
+    seen_urls: set[str] = set()
+    section_counts: dict[str, int] = defaultdict(int)
+    targets: list[tuple[PlannedQuery, str]] = []
+    for pq, hits in hits_by_query:
+        for hit in hits:
+            if len(targets) >= settings.research_max_pages_per_run:
+                break
+            if section_counts[pq.category] >= settings.research_max_urls_per_section:
+                break
             url = hit["url"]
             if url in seen_urls:
                 continue
             seen_urls.add(url)
-            pages_attempted += 1
+            section_counts[pq.category] += 1
+            targets.append((pq, url))
+        if len(targets) >= settings.research_max_pages_per_run:
+            break
 
-            is_reachable, page_content = firecrawl_scrape(url, settings)
-            if not is_reachable or not page_content:
-                continue
-            pages_fetched_ok += 1
+    # Phase B: Parallel Firecrawl v2 + LLM extraction
+    t0_pages = time.monotonic()
+    failed_hosts_lock = threading.Lock()
+    failed_hosts: set[str] = set()
+    progress_lock = threading.Lock()
+    completed_pages = 0
+    total_pages = len(targets)
 
-            _check_deadline(deadline_monotonic)
-            try:
-                extracted = call_gemini_json(
-                    system_prompt=_EXTRACTION_SYSTEM_PROMPT,
-                    user_payload={
-                        "category": pq.category,
-                        "source_url": url,
-                        "scraped_page_data": f"<scraped_page_data>\n{page_content}\n</scraped_page_data>",
-                    },
-                    settings=settings,
-                )
-            except Exception as exc:
-                logger.warning("Extraction failed for host=%s: %s", urlparse(url).netloc, exc)
-                continue
+    firecrawl_time_total = 0.0
+    extraction_time_total = 0.0
+    pages_attempted = 0
+    pages_fetched_ok = 0
+    candidates: list[CandidateOpportunity] = []
 
+    def _process_target(pq: PlannedQuery, url: str) -> tuple[bool, list[CandidateOpportunity], float, float]:
+        nonlocal completed_pages
+        _check_deadline(deadline_monotonic)
+        host = urlparse(url).netloc.lower()
+        with failed_hosts_lock:
+            if host in failed_hosts:
+                with progress_lock:
+                    completed_pages += 1
+                    if on_step:
+                        on_step(f"Reading pages {completed_pages}/{total_pages}")
+                return False, [], 0.0, 0.0
+
+        t_fc = time.monotonic()
+        # Support monkeypatched firecrawl_scrape in tests as well as _scrape_with_host_status
+        if firecrawl_scrape.__module__ == __name__ and getattr(firecrawl_scrape, "__qualname__", "") == "firecrawl_scrape":
+            ok, page_content, host_failed = _scrape_with_host_status(
+                url, settings, deadline_monotonic=deadline_monotonic
+            )
+        else:
+            ok, page_content = firecrawl_scrape(url, settings)
+            host_failed = False
+        fc_dt = time.monotonic() - t_fc
+
+        if host_failed and host:
+            with failed_hosts_lock:
+                failed_hosts.add(host)
+
+        if not ok or not page_content:
+            with progress_lock:
+                completed_pages += 1
+                if on_step:
+                    on_step(f"Reading pages {completed_pages}/{total_pages}")
+            return False, [], fc_dt, 0.0
+
+        _check_deadline(deadline_monotonic)
+        t_ext = time.monotonic()
+        ext_timeout = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
+        extracted_items: list[CandidateOpportunity] = []
+        try:
+            extracted = call_gemini_json(
+                system_prompt=_EXTRACTION_SYSTEM_PROMPT,
+                user_payload={
+                    "category": pq.category,
+                    "source_url": url,
+                    "scraped_page_data": f"<scraped_page_data>\n{page_content}\n</scraped_page_data>",
+                },
+                settings=settings,
+                timeout_override=ext_timeout,
+            )
             for item in extracted.get("items", []):
                 if not isinstance(item, dict) or not item.get("name"):
                     continue
-                candidates.append(
+                extracted_items.append(
                     CandidateOpportunity(
                         category=pq.category,
                         name=str(item.get("name")).strip(),
@@ -321,17 +451,54 @@ def run_researcher(
                         ],
                         summary=str(item.get("summary") or "").strip(),
                         supporting_quote=str(item.get("supporting_quote") or "").strip(),
-                        is_reachable=is_reachable,
+                        is_reachable=True,
                         page_content=page_content,
                     )
                 )
+        except Exception as exc:
+            logger.warning("Extraction failed for host=%s: %s", host, exc)
+        ext_dt = time.monotonic() - t_ext
 
+        with progress_lock:
+            completed_pages += 1
+            if on_step:
+                on_step(f"Reading pages {completed_pages}/{total_pages}")
+
+        return True, extracted_items, fc_dt, ext_dt
+
+    if targets:
+        if on_step:
+            on_step(f"Reading pages 0/{total_pages}")
+        page_executor = ThreadPoolExecutor(max_workers=max_workers)
+        try:
+            futs = [page_executor.submit(_process_target, pq, url) for pq, url in targets]
+            for fut in as_completed(futs):
+                _check_deadline(deadline_monotonic)
+                pages_attempted += 1
+                ok, items, fc_dt, ext_dt = fut.result()
+                firecrawl_time_total += fc_dt
+                extraction_time_total += ext_dt
+                if ok:
+                    pages_fetched_ok += 1
+                    candidates.extend(items)
+        except Exception:
+            page_executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            page_executor.shutdown(wait=False)
+
+    pages_wall_elapsed = time.monotonic() - t0_pages
     logger.info(
-        "Funnel researcher: queries=%d tavily_hits=%d pages_attempted=%d pages_fetched_ok=%d candidates_extracted=%d",
+        "Funnel researcher: queries=%d tavily_hits=%d tavily_s=%.2f targets=%d "
+        "pages_fetched_ok=%d pages_wall_s=%.2f firecrawl_sum_s=%.2f extraction_sum_s=%.2f candidates_extracted=%d",
         len(queries),
         tavily_hits,
-        pages_attempted,
+        tavily_elapsed,
+        len(targets),
         pages_fetched_ok,
+        pages_wall_elapsed,
+        firecrawl_time_total,
+        extraction_time_total,
         len(candidates),
     )
 

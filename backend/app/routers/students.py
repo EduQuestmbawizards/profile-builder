@@ -1,5 +1,6 @@
 import json
 import logging
+import queue
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Annotated, Any
@@ -366,7 +367,11 @@ def _update_job_step(job_id: str, step: str) -> None:
         with c.transaction():
             with c.cursor() as cur:
                 cur.execute(
-                    "UPDATE pb_report_jobs SET current_step = %s, updated_at = now() WHERE id = %s",
+                    """
+                    UPDATE pb_report_jobs
+                    SET current_step = %s, updated_at = now()
+                    WHERE id = %s AND status = 'running'
+                    """,
                     (step, job_id),
                 )
 
@@ -539,8 +544,11 @@ def generate_basic_report(
                 )
                 yield _sse_event({"type": "step", "step": "Writing Profile analysis"})
             else:
-                _update_job_step(job_id, "Planning research queries")
-                yield _sse_event({"type": "step", "step": "Planning research queries"})
+                step_queue: queue.Queue[str] = queue.Queue()
+
+                def _stream_step(step_name: str) -> None:
+                    _update_job_step(job_id, step_name)
+                    step_queue.put(step_name)
 
                 pipeline_timeout = float(settings.full_report_timeout_seconds)
                 deadline_mono = time.monotonic() + pipeline_timeout
@@ -552,17 +560,29 @@ def generate_basic_report(
                     settings=settings,
                     pii_names=[pii["student_name"], pii["guardian_name"]],
                     pii_emails=[pii["student_email"], pii["guardian_email"]],
-                    on_step=_record_step,
+                    on_step=_stream_step,
                     deadline_monotonic=deadline_mono,
                 )
                 try:
-                    sections = future.result(timeout=pipeline_timeout)
+                    while not future.done():
+                        if time.monotonic() > deadline_mono:
+                            executor.shutdown(wait=False, cancel_futures=True)
+                            raise TimeoutError("Full report pipeline timed out")
+                        try:
+                            step_msg = step_queue.get(timeout=0.1)
+                            yield _sse_event({"type": "step", "step": step_msg})
+                        except queue.Empty:
+                            continue
+
+                    while not step_queue.empty():
+                        yield _sse_event({"type": "step", "step": step_queue.get_nowait()})
+
+                    sections = future.result(timeout=0)
                 except FuturesTimeoutError as exc:
                     executor.shutdown(wait=False, cancel_futures=True)
                     raise TimeoutError("Full report pipeline timed out") from exc
                 else:
                     executor.shutdown(wait=False)
-                yield _sse_event({"type": "step", "step": "Writing full report"})
 
             _update_job_step(job_id, "Saving report")
             yield _sse_event({"type": "step", "step": "Saving report"})

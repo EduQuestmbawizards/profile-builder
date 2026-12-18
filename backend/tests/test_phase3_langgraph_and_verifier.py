@@ -122,7 +122,7 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
     future_deadline = (date.today() + timedelta(days=60)).isoformat()
     past_deadline = (date.today() - timedelta(days=30)).isoformat()
 
-    def fake_tavily(query, settings):
+    def fake_tavily(query, settings, deadline_monotonic=None):
         if "competition" in query.lower():
             return [
                 {"url": "https://valid-comp.example.org", "title": "Valid Comp", "content": "..."},
@@ -155,7 +155,7 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
 
     captured_extraction_prompts: list[str] = []
 
-    def fake_llm(system_prompt: str, user_payload: dict, settings):
+    def fake_llm(system_prompt: str, user_payload: dict, settings, timeout_override=None):
         if "Profiler agent" in system_prompt:
             return {
                 "structured_profile": {
@@ -1026,3 +1026,272 @@ def test_pii_never_sent_to_openai_provider_payload(db_conn, client: TestClient, 
         monkeypatch.setenv("LLM_PROVIDER", "gemini")
         monkeypatch.setenv("OPENAI_API_KEY", "")
         get_settings.cache_clear()
+
+
+def test_parallel_researcher_stays_within_deadline_and_respects_page_caps(monkeypatch):
+    import time as pytime
+    from app.config import Settings
+    from app.llm.planner import PlannedQuery
+    from app.llm.researcher import run_researcher
+
+    monkeypatch.setattr(
+        "app.llm.researcher.socket.getaddrinfo",
+        lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
+
+    scrape_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self.content = json.dumps(payload).encode("utf-8")
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None, follow_redirects=None):
+        if "tavily.com" in url:
+            q = json["query"]
+            return FakeResp(
+                200,
+                {
+                    "results": [
+                        {"url": f"https://example.org/{q}/{i}", "title": "T", "content": "..."}
+                        for i in range(4)
+                    ]
+                },
+            )
+        scrape_urls.append(json["url"])
+        pytime.sleep(0.25)
+        return FakeResp(200, {"success": True, "data": {"markdown": "Valid page"}})
+
+    monkeypatch.setattr("app.llm.researcher.httpx.post", fake_post)
+    monkeypatch.setattr("app.llm.researcher.call_gemini_json", lambda **kw: {"items": []})
+
+    queries = [
+        PlannedQuery(category="competitions", query="query1"),
+        PlannedQuery(category="competitions", query="query2"),
+        PlannedQuery(category="internships", query="query3"),
+        PlannedQuery(category="summer_programs", query="query4"),
+        PlannedQuery(category="colleges", query="query5"),
+    ]
+    steps: list[str] = []
+    t0 = pytime.monotonic()
+    run_researcher(
+        queries=queries,
+        settings=Settings(
+            tavily_api_key="tvly-test",
+            firecrawl_api_key="fc-test",
+            research_max_workers=6,
+            research_max_urls_per_section=3,
+            research_max_pages_per_run=10,
+        ),
+        deadline_monotonic=t0 + 5.0,
+        on_step=steps.append,
+    )
+    elapsed = pytime.monotonic() - t0
+
+    # 10 pages total (capped at research_max_pages_per_run=10), competitions capped at 3
+    assert len(scrape_urls) <= 10
+    assert sum(1 for u in scrape_urls if "/query1/" in u or "/query2/" in u) <= 3
+    # Parallel execution with 6 workers completes 10 * 0.25s in well under 1.8s
+    assert elapsed < 1.8
+    assert any(s.startswith("Reading pages ") for s in steps)
+
+
+def test_host_skip_on_5xx_or_timeout_but_not_on_404(monkeypatch):
+    from app.config import Settings
+    from app.llm.planner import PlannedQuery
+    from app.llm.researcher import run_researcher
+
+    monkeypatch.setattr(
+        "app.llm.researcher.socket.getaddrinfo",
+        lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
+
+    attempted_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self.content = json.dumps(payload).encode("utf-8")
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None, follow_redirects=None):
+        if "tavily.com" in url:
+            return FakeResp(
+                200,
+                {
+                    "results": [
+                        {"url": "https://bad5xx.example.org/1"},
+                        {"url": "https://bad5xx.example.org/2"},
+                        {"url": "https://notfound.example.org/1"},
+                        {"url": "https://notfound.example.org/2"},
+                        {"url": "https://good.example.org/1"},
+                    ]
+                },
+            )
+        target = json["url"]
+        attempted_urls.append(target)
+        if "bad5xx.example.org" in target:
+            return FakeResp(502, {"success": False, "code": "BAD_GATEWAY"})
+        if "notfound.example.org/1" in target:
+            return FakeResp(404, {"success": False, "code": "NOT_FOUND"})
+        if "notfound.example.org/2" in target:
+            return FakeResp(200, {"success": True, "data": {"markdown": "Recovered 2nd URL"}})
+        return FakeResp(200, {"success": True, "data": {"markdown": "Good page"}})
+
+    monkeypatch.setattr("app.llm.researcher.httpx.post", fake_post)
+    monkeypatch.setattr("app.llm.researcher.call_gemini_json", lambda **kw: {"items": []})
+
+    run_researcher(
+        queries=[PlannedQuery(category="competitions", query="test")],
+        settings=Settings(
+            tavily_api_key="tvly-test",
+            firecrawl_api_key="fc-test",
+            research_max_workers=1,  # deterministic order
+            research_max_urls_per_section=10,
+            research_max_pages_per_run=10,
+        ),
+    )
+
+    # bad5xx.example.org/2 was skipped after bad5xx.example.org/1 returned 502
+    assert "https://bad5xx.example.org/1" in attempted_urls
+    assert "https://bad5xx.example.org/2" not in attempted_urls
+    # notfound.example.org/2 was NOT skipped after 404 on /1
+    assert "https://notfound.example.org/1" in attempted_urls
+    assert "https://notfound.example.org/2" in attempted_urls
+
+
+def test_concurrent_quota_reservation_never_exceeds_limit_and_releases_on_error(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.config import Settings
+    from app.llm.gemini_client import LLMError
+    from app.llm.researcher import get_daily_search_count, tavily_search
+
+    class FakeResp:
+        def __init__(self, status_code: int):
+            self.status_code = status_code
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError("HTTP error")
+
+        def json(self):
+            return {"results": []}
+
+    monkeypatch.setattr("app.llm.researcher.httpx.post", lambda *a, **kw: FakeResp(200))
+    settings = Settings(tavily_api_key="tvly-test", daily_search_call_limit=3)
+
+    def worker(i: int) -> str:
+        try:
+            tavily_search(f"q{i}", settings)
+            return "ok"
+        except LLMError:
+            return "quota"
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(worker, range(6)))
+
+    assert outcomes.count("ok") == 3
+    assert outcomes.count("quota") == 3
+    assert get_daily_search_count() == 3
+
+
+def test_in_flight_calls_bounded_by_per_page_timeout_and_no_new_calls_after_timeout(
+    db_conn, client: TestClient, monkeypatch
+):
+    import time as pytime
+    from app.config import get_settings
+
+    s_id = _uid()
+    create_auth_user(db_conn, s_id, "perpage@example.com")
+    headers = {"Authorization": f"Bearer {make_jwt(s_id, 'perpage@example.com')}"}
+    client.post("/api/auth/bootstrap", json={"role": "student", "name": "PerPage"}, headers=headers)
+    client.put(f"/api/students/{s_id}/profile", json=_sample_profile(), headers=headers)
+
+    monkeypatch.setattr(
+        "app.llm.profiler.call_gemini_json",
+        lambda **kw: {
+            "structured_profile": {"academic_stage": "10"},
+            "needs_follow_up": False,
+            "follow_up_questions": [],
+        },
+    )
+    monkeypatch.setattr(
+        "app.llm.planner.call_gemini_json",
+        lambda **kw: {
+            "queries": [{"category": "competitions", "query": f"CS comp {i}"} for i in range(4)]
+        },
+    )
+    monkeypatch.setattr(
+        "app.llm.researcher.socket.getaddrinfo",
+        lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
+
+    seen_timeouts: list[float] = []
+    call_count = 0
+
+    class FakeResp:
+        def __init__(self, payload: dict):
+            self.status_code = 200
+            self.content = json.dumps(payload).encode("utf-8")
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def slow_http_post(url, headers=None, json=None, timeout=None, follow_redirects=None):
+        nonlocal call_count
+        call_count += 1
+        seen_timeouts.append(float(timeout))
+        if "tavily.com" in url:
+            pytime.sleep(0.7)
+            return FakeResp({"results": [{"url": f"https://example.org/p/{call_count}"}]})
+        pytime.sleep(0.7)
+        return FakeResp({"success": True, "data": {"markdown": "Page"}})
+
+    monkeypatch.setattr("app.llm.researcher.httpx.post", slow_http_post)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-test")
+    monkeypatch.setenv("PER_PAGE_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("FULL_REPORT_TIMEOUT_SECONDS", "1")
+    get_settings.cache_clear()
+    try:
+        res = client.post(f"/api/students/{s_id}/reports/generate?mode=full", headers=headers)
+        assert res.status_code == 200
+        assert "Report generation failed. Please retry." in res.text
+        assert len(seen_timeouts) > 0
+        assert all(t <= 5.0 for t in seen_timeouts)
+
+        count_at_return = call_count
+        pytime.sleep(0.9)
+        assert call_count == count_at_return
+    finally:
+        monkeypatch.setenv("TAVILY_API_KEY", "")
+        monkeypatch.setenv("FIRECRAWL_API_KEY", "")
+        monkeypatch.setenv("PER_PAGE_TIMEOUT_SECONDS", "20")
+        monkeypatch.setenv("FULL_REPORT_TIMEOUT_SECONDS", "300")
+        get_settings.cache_clear()
+
+
+def test_create_app_logging_is_idempotent():
+    import logging
+    from app.main import create_app
+
+    create_app()
+    handlers_first = list(logging.getLogger("pb").handlers)
+    stream_first = [h for h in handlers_first if type(h) is logging.StreamHandler]
+    create_app()
+    handlers_second = list(logging.getLogger("pb").handlers)
+    stream_second = [h for h in handlers_second if type(h) is logging.StreamHandler]
+    assert len(stream_first) == 1
+    assert len(stream_second) == 1
+    assert len(handlers_second) == len(handlers_first)

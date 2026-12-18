@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     tavily_api_key: str = ""
     firecrawl_api_key: str = ""
     search_timeout_seconds: int = 20
+    per_page_timeout_seconds: int = 20
+    research_max_workers: int = 6
+    research_max_urls_per_section: int = 3
+    research_max_pages_per_run: int = 15
     daily_search_call_limit: int = 200
     llm_timeout_seconds: int = 45
     full_report_timeout_seconds: int = 300

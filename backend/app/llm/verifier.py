@@ -1,5 +1,6 @@
 import logging
 import re
+import time
 from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -123,6 +124,7 @@ def verify_candidates(
     - Drop ineligible students
     - Stamp verified_on date on every surviving opportunity
     """
+    t0 = time.monotonic()
     today_date = today or date.today()
     verified: list[VerifiedOpportunity] = []
     dropped_count = 0
@@ -181,9 +183,10 @@ def verify_candidates(
         )
 
     logger.info(
-        "Funnel verifier: input=%d kept=%d dropped=%d",
+        "Funnel verifier: input=%d kept=%d dropped=%d elapsed_s=%.2f",
         len(candidates),
         len(verified),
         dropped_count,
+        time.monotonic() - t0,
     )
     return verified
