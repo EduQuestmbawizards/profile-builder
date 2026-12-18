@@ -148,7 +148,7 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
         if "expired-comp" in url:
             return True, f"Old Hackathon 2024. Deadline {past_deadline}."
         if "valid-college" in url:
-            return True, "IIIT Example B.Tech CS in India. India applicants. Merit scholarship available."
+            return True, "IIIT Example Undergraduate B.Tech CS in India. 2027 admissions open to India applicants. Merit scholarship available."
         if "ineligible-prog" in url:
             return True, "Senior USA Research Camp strictly for Grade 12 students in USA."
         return False, ""
@@ -234,7 +234,7 @@ def test_end_to_end_langgraph_pipeline_fills_all_8_sections_and_excludes_all_fou
                             "eligible_grades": [10, 11, 12],
                             "eligible_countries": ["India"],
                             "summary": "Merit scholarship available.",
-                            "supporting_quote": "IIIT Example B.Tech CS in India. India applicants.",
+                            "supporting_quote": "IIIT Example Undergraduate B.Tech CS in India. 2027 admissions open to India applicants.",
                         }
                     ]
                 }
@@ -1295,3 +1295,216 @@ def test_create_app_logging_is_idempotent():
     assert len(stream_first) == 1
     assert len(stream_second) == 1
     assert len(handlers_second) == len(handlers_first)
+
+
+def test_verifier_drops_uk_only_other_group_2023_and_missing_eligibility_keeps_2027_international():
+    student = {
+        "class_name": "Grade 11",
+        "countries": ["India"],
+        "interests": ["Management", "Entrepreneurship", "Debate"],
+        "goals": {"primary_goal": "Entrepreneurship and Debate", "target_major": "Management"},
+    }
+    today = date(2026, 12, 18)
+
+    uk_only = _valid_candidate(
+        name="UK Futures 2027",
+        eligible_grades=[11, 12],
+        eligible_countries=["UK"],
+        eligibility_summary="Black students and graduates in the UK",
+        supporting_quote="UK Futures 2027 leadership programme.",
+        eligibility_quote="Open only to UK residents: Black students and graduates in the UK (UK-only).",
+        deadline="2027-03-01",
+        deadline_quote="Apply by 2027-03-01.",
+        page_content="UK Futures 2027 leadership programme. Open only to UK residents: Black students and graduates in the UK (UK-only). Apply by 2027-03-01.",
+    )
+    old_2023 = _valid_candidate(
+        name="Global Debate Cup 2023",
+        eligible_grades=[11],
+        eligible_countries=["International"],
+        eligibility_summary="International Grade 11 students",
+        supporting_quote="Global Debate Cup 2023 for international Grade 11 students.",
+        eligibility_quote="International Grade 11 students.",
+        deadline="Not announced / not found",
+        page_content="Global Debate Cup 2023 for international Grade 11 students. Copyright 2026.",
+    )
+    no_elig = _valid_candidate(
+        name="Entrepreneurship Summit 2027",
+        eligibility_summary="Not announced / not found",
+        eligible_grades=[],
+        eligible_countries=[],
+        supporting_quote="Entrepreneurship Summit 2027 in Singapore.",
+        deadline="2027-04-10",
+        deadline_quote="Deadline: 2027-04-10.",
+        page_content="Entrepreneurship Summit 2027 in Singapore. Deadline: 2027-04-10.",
+    )
+    irrelevant = _valid_candidate(
+        name="Clinical Surgery Symposium 2027",
+        eligible_grades=[11],
+        eligible_countries=["International"],
+        eligibility_summary="International Grade 11 students",
+        supporting_quote="Clinical Surgery Symposium 2027.",
+        eligibility_quote="Open to international Grade 11 students.",
+        deadline="2027-05-01",
+        deadline_quote="Deadline 2027-05-01.",
+        is_relevant=False,
+        relevance_reason="Unrelated to Management, Entrepreneurship, or Debate.",
+        page_content="Clinical Surgery Symposium 2027. Open to international Grade 11 students. Deadline 2027-05-01.",
+    )
+    valid_intl = _valid_candidate(
+        name="Wharton Global Youth Entrepreneurship & Debate 2027",
+        eligible_grades=[10, 11, 12],
+        eligible_countries=["International"],
+        eligibility_summary="Open to international Grade 10-12 students",
+        supporting_quote="Wharton Global Youth Entrepreneurship & Debate 2027 program.",
+        deadline="2027-02-15",
+        deadline_quote="2027 application deadline: 2027-02-15.",
+        fee="$150",
+        fee_quote="Application fee is $150.",
+        eligibility_quote="Open to international Grade 10-12 students worldwide.",
+        is_relevant=True,
+        relevance_reason="Directly builds Grade 11 Management, Entrepreneurship, and Debate profile.",
+        page_content=(
+            "Wharton Global Youth Entrepreneurship & Debate 2027 program. "
+            "Open to international Grade 10-12 students worldwide. "
+            "Application fee is $150. 2027 application deadline: 2027-02-15."
+        ),
+    )
+
+    verified = verify_candidates(
+        [uk_only, old_2023, no_elig, irrelevant, valid_intl],
+        student_profile=student,
+        today=today,
+    )
+    assert [v.name for v in verified] == ["Wharton Global Youth Entrepreneurship & Debate 2027"]
+    assert verified[0].relevance_reason == "Directly builds Grade 11 Management, Entrepreneurship, and Debate profile."
+
+
+def test_verifier_accepts_field_wise_quotes_from_different_sections_and_truncation_preserves_apply_section():
+    from app.llm.researcher import _MAX_PAGE_CHARS, _select_relevant_markdown
+
+    filler = "Overview paragraph about campus life and alumni stories.\n" * 800  # > 40,000 chars
+    apply_section = (
+        "\n## Apply & Deadlines 2027\n"
+        "Open to international Grade 10-12 students including India.\n"
+        "Program fee: Free.\n"
+        "Final deadline: 2027-03-20.\n"
+    )
+    selected = _select_relevant_markdown(filler + apply_section, _MAX_PAGE_CHARS)
+    assert len(selected) <= _MAX_PAGE_CHARS
+    assert "Final deadline: 2027-03-20." in selected
+
+    cand = _valid_candidate(
+        name="Global Management Challenge 2027",
+        deadline="2027-03-20",
+        fee="Free",
+        eligibility_summary="Open to international Grade 10-12 students including India",
+        eligible_grades=[10, 11, 12],
+        eligible_countries=["International", "India"],
+        supporting_quote="Overview paragraph about campus life and alumni stories.",
+        deadline_quote="Final deadline: 2027-03-20.",
+        fee_quote="Program fee: Free.",
+        eligibility_quote="Open to international Grade 10-12 students including India.",
+        page_content=selected,
+    )
+    verified = verify_candidates([cand], student_profile=_sample_profile(), today=date(2026, 12, 18))
+    assert len(verified) == 1
+    assert verified[0].deadline == "2027-03-20"
+
+
+def test_two_step_followup_respects_ssrf_and_hard_page_cap(monkeypatch):
+    from app.config import Settings
+    from app.llm.planner import PlannedQuery
+    from app.llm.researcher import run_researcher
+
+    monkeypatch.setattr(
+        "app.llm.researcher.socket.getaddrinfo",
+        lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
+
+    scraped: list[str] = []
+
+    def fake_tavily(query, settings, deadline_monotonic=None):
+        return [{"url": "https://program.example.edu/overview", "title": "Overview", "content": "..."}]
+
+    def fake_firecrawl(url, settings):
+        scraped.append(url)
+        if url.endswith("/overview"):
+            return True, (
+                "Global Debate Cup 2027 overview.\n"
+                "[Bad Local](http://127.0.0.1/apply)\n"
+                "[Apply & Deadlines](https://program.example.edu/apply-2027)\n"
+            )
+        if url.endswith("/apply-2027"):
+            return True, "2027 deadline is 2027-04-01. Open to Grade 10-12 international students."
+        return False, ""
+
+    def fake_extract(system_prompt, user_payload, settings, timeout_override=None):
+        if "2027 deadline is 2027-04-01" not in user_payload["scraped_page_data"]:
+            return {
+                "items": [
+                    {
+                        "name": "Global Debate Cup 2027",
+                        "deadline": "Not announced / not found",
+                        "fee": "Not announced / not found",
+                        "eligibility_summary": "Not announced / not found",
+                        "supporting_quote": "Global Debate Cup 2027 overview.",
+                        "is_relevant": True,
+                        "relevance_reason": "Matches debate interest.",
+                    }
+                ]
+            }
+        return {
+            "items": [
+                {
+                    "name": "Global Debate Cup 2027",
+                    "deadline": "2027-04-01",
+                    "fee": "Not announced / not found",
+                    "eligibility_summary": "Open to Grade 10-12 international students",
+                    "eligible_grades": [10, 11, 12],
+                    "eligible_countries": ["International"],
+                    "supporting_quote": "2027 deadline is 2027-04-01.",
+                    "deadline_quote": "2027 deadline is 2027-04-01.",
+                    "eligibility_quote": "Open to Grade 10-12 international students.",
+                    "is_relevant": True,
+                    "relevance_reason": "Matches debate interest.",
+                }
+            ]
+        }
+
+    monkeypatch.setattr("app.llm.researcher.tavily_search", fake_tavily)
+    monkeypatch.setattr("app.llm.researcher.firecrawl_scrape", fake_firecrawl)
+    monkeypatch.setattr("app.llm.researcher.call_gemini_json", fake_extract)
+
+    # With cap=1, follow-up is blocked by hard cap
+    cands_capped = run_researcher(
+        queries=[PlannedQuery(category="competitions", query="global debate 2027")],
+        settings=Settings(research_max_pages_per_run=1, research_max_urls_per_section=5),
+    )
+    assert scraped == ["https://program.example.edu/overview"]
+    assert cands_capped[0].deadline == "Not announced / not found"
+
+    # With cap=2, follow-up runs on https://program.example.edu/apply-2027 and merges deadline
+    scraped.clear()
+    cands_ok = run_researcher(
+        queries=[PlannedQuery(category="competitions", query="global debate 2027")],
+        settings=Settings(research_max_pages_per_run=2, research_max_urls_per_section=5),
+    )
+    assert scraped == [
+        "https://program.example.edu/overview",
+        "https://program.example.edu/apply-2027",
+    ]
+    assert cands_ok[0].deadline == "2027-04-01"
+
+
+def test_tavily_ranking_boosts_edu_and_apply_paths_not_org_and_demotes_blogs():
+    from app.llm.researcher import score_tavily_url
+
+    edu_apply = score_tavily_url("https://wharton.upenn.edu/apply")
+    org_plain = score_tavily_url("https://somecharity.org/about")
+    com_plain = score_tavily_url("https://example.com/about")
+    blog_url = score_tavily_url("https://medium.com/@user/top-10-competitions")
+
+    assert edu_apply > org_plain
+    # .org alone is NOT boosted over .com
+    assert org_plain == com_plain
+    assert blog_url < com_plain

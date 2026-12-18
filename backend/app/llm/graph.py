@@ -119,11 +119,26 @@ def run_phase3_langgraph(
         _check_deadline()
         if on_step:
             on_step("Researching live opportunities")
+        prof = state.get("sanitized_profile") or {}
+        profiler_out = state.get("profiler_output")
+        target_fields = (
+            profiler_out.structured_profile.target_fields
+            if profiler_out is not None
+            else []
+        )
+        student_context = {
+            "class": prof.get("class") or prof.get("class_name") or "",
+            "countries": prof.get("countries") or [],
+            "interests": prof.get("interests") or [],
+            "goals": prof.get("goals") or "",
+            "target_fields": target_fields,
+        }
         candidates = run_researcher(
             queries=state.get("planned_queries", []),
             settings=settings,
             deadline_monotonic=deadline_monotonic,
             on_step=on_step,
+            student_context=student_context,
         )
         return {"candidates": candidates}
 

@@ -30,8 +30,8 @@ Given the anonymized structured student profile, generate concise web search que
 - competitions
 - internships
 - summer_programs
-- projects_and_research (research programs or student publication venues)
-- colleges (target universities and scholarships in the student's target countries)
+- projects_and_research (student research programs, journals, or publication venues)
+- colleges (official undergraduate admissions pages, tuition/fee pages, and scholarships in the student's target countries)
 
 Return JSON:
 {
@@ -43,6 +43,8 @@ Return JSON:
 
 STRICT RULES:
 - Include 1 to 2 queries per category (at most 10 queries total).
+- Bias queries toward OFFICIAL program/university pages and the student's exact situation: include their class/grade level, nationality/international eligibility (e.g. Indian or international students), current/upcoming cycle (2026 or 2027), and intent keywords such as "apply", "deadline", "eligibility" (or "admissions", "international", "tuition" for colleges; "submission", "high school" for projects_and_research).
+- Avoid blog/listicle keywords ("top 10", "best", "reddit", "quora").
 - Queries MUST contain NO personal name, email, school name, or guardian details.
 - Output valid JSON only."""
 
