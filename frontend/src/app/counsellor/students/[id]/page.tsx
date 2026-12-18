@@ -14,6 +14,7 @@ import {
   UserMe,
 } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
+import { ReportV2Viewer } from "@/components/report-v2/report-v2-viewer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -208,6 +209,24 @@ export default function CounsellorStudentDetailPage({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
+              {latestReport.sections?.schema_version === 2 || latestReport.sections?.sections_v2 ? (
+                <ReportV2Viewer
+                  report={latestReport}
+                  accessToken={token}
+                  studentId={studentId}
+                  isCounsellor={true}
+                  onRegenerateSection={handleRegenerateSection}
+                  onReportUpdated={(updatedSec, secId) => {
+                    setReports((prev) =>
+                      prev.map((r) => {
+                        if (r.id !== latestReport.id) return r;
+                        const nextV2 = { ...(r.sections.sections_v2 || {}), [secId]: updatedSec };
+                        return { ...r, sections: { ...r.sections, sections_v2: nextV2 } };
+                      })
+                    );
+                  }}
+                />
+              ) : null}
               {secNames.map((sec) => {
                 const items = ((latestReport.sections as Record<string, unknown>)[sec] as Array<Record<string, unknown>>) || [];
                 return (

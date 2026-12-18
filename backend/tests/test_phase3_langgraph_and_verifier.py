@@ -259,6 +259,8 @@ def test_end_to_end_dossier_pipeline_fills_all_8_sections_with_expected_window_a
                     }
                 ],
             }
+        if any(k in system_prompt for k in ("Focus A", "Focus B", "Focus C", "Academic Strengths", "Project Ideas", "Research Topics", "Article Ideas", "Passion Project", "Academic Roadmap & Timeline", "Additional Note")):
+            return {}
         raise AssertionError(f"Unexpected prompt: {system_prompt[:80]}")
 
     monkeypatch.setattr("app.llm.dossier_researcher.tavily_search", fake_tavily)
@@ -276,7 +278,7 @@ def test_end_to_end_dossier_pipeline_fills_all_8_sections_with_expected_window_a
     assert len(reports) == 1
     sections = reports[0]["sections"]
 
-    assert set(sections.keys()) == {
+    assert {
         "field_overview",
         "profile_analysis",
         "competitions",
@@ -285,7 +287,12 @@ def test_end_to_end_dossier_pipeline_fills_all_8_sections_with_expected_window_a
         "projects_and_research",
         "colleges",
         "roadmap",
-    }
+        "schema_version",
+        "sections_order",
+        "sections_v2",
+    }.issubset(set(sections.keys()))
+    assert sections["schema_version"] == 2
+    assert len(sections["sections_order"]) == 26
 
     assert len(sections["competitions"]) == 1
     comp = sections["competitions"][0]

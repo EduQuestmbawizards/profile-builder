@@ -13,6 +13,7 @@ Personalised college-profile report and roadmap builder for students and counsel
    - Second: [`db/pb_migrations/002_pb_admin.sql`](db/pb_migrations/002_pb_admin.sql)
    - Third: [`db/pb_migrations/003_pb_phase2_onboarding.sql`](db/pb_migrations/003_pb_phase2_onboarding.sql)
    - Fourth: [`db/pb_migrations/004_pb_phase4_cache.sql`](db/pb_migrations/004_pb_phase4_cache.sql)
+   - Fifth: [`db/pb_migrations/005_report_v2.sql`](db/pb_migrations/005_report_v2.sql)
    - Each runs inside a single `BEGIN; ... COMMIT;` transaction and fails cleanly on any name clash. Never edit or re-run an applied migration.
    - Matching rollback scripts are provided in `db/pb_migrations/*_rollback.sql`.
 
@@ -73,6 +74,8 @@ python -m venv .venv
 ```
 
 Health check: `http://localhost:8000/api/health`
+
+See [`docs/REPORT_V2.md`](docs/REPORT_V2.md) for the Report v2 26-section architecture, how to add sections, and how to edit static content at `/admin/content`.
 
 ## 5. Run Frontend (Next.js)
 

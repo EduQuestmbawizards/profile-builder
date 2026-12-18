@@ -16,6 +16,7 @@ import {
   UserMe,
 } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
+import { ReportV2Viewer } from "@/components/report-v2/report-v2-viewer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -206,6 +207,13 @@ export default function StudentDashboardPage() {
               </CardDescription>
             </CardHeader>
           </Card>
+        ) : latestReport.sections?.schema_version === 2 || latestReport.sections?.sections_v2 ? (
+          <ReportV2Viewer
+            report={latestReport}
+            accessToken={token || ""}
+            studentId={user.id}
+            onRegenerateSection={() => handleGenerate()}
+          />
         ) : (
           <div className="space-y-6">
             {overview && (

@@ -348,12 +348,32 @@ export interface RoadmapStepItem {
   verified_on?: string | null;
 }
 
+export interface ReportV2SectionData {
+  section_id: string;
+  title: string;
+  section_class: "S" | "P" | "V" | "T";
+  status: "pending" | "running" | "completed" | "failed";
+  payload: Record<string, unknown>;
+  quality_score?: {
+    overall?: number;
+    passed?: boolean;
+    feedback?: string;
+  };
+  edited_by_counsellor?: boolean;
+  hidden?: boolean;
+  sort_order?: number;
+  error_reason?: string | null;
+}
+
 export interface StudentReportData {
   id: string;
   student_id: string;
   status: "draft" | "published";
   requires_review: boolean;
   sections: {
+    schema_version?: number;
+    sections_order?: string[];
+    sections_v2?: Record<string, ReportV2SectionData>;
     field_overview?: {
       title?: string;
       theory?: string;
@@ -632,3 +652,112 @@ export async function downloadReportPdf(
 export async function deleteOwnAccount(accessToken: string): Promise<void> {
   return apiRequest<void>("/api/auth/account", { method: "DELETE" }, accessToken);
 }
+
+export interface ScopedAskResponse {
+  thread_id: string;
+  message_id: string;
+  answer: string;
+  sources: string[];
+  chunks_used?: number;
+}
+
+export async function askScopedReportPointStream(
+  accessToken: string,
+  studentId: string,
+  reportId: string,
+  body: {
+    scope: { section_id: string; item_id?: string; point_title?: string };
+    message: string;
+    thread_id?: string;
+  },
+  onStep?: (step: string) => void
+): Promise<ScopedAskResponse> {
+  const res = await fetch(`${API_URL}/api/students/${studentId}/reports/${reportId}/ask`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error("Unable to answer right now. Please retry.");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let donePayload: ScopedAskResponse | null = null;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() || "";
+    for (const chunk of chunks) {
+      for (const line of chunk.split("\n")) {
+        if (!line.startsWith("data: ")) continue;
+        const evt = JSON.parse(line.slice(6));
+        if (evt.type === "step" && onStep) onStep(String(evt.step || ""));
+        if (evt.type === "error") throw new Error(String(evt.message || "Ask AI failed"));
+        if (evt.type === "done") donePayload = evt as ScopedAskResponse;
+      }
+    }
+  }
+  if (!donePayload) throw new Error("Ask AI did not finish");
+  return donePayload;
+}
+
+export interface ChatThreadData {
+  id: string;
+  section_id: string;
+  item_id: string;
+  point_title: string;
+  created_at: string;
+  updated_at: string;
+  messages: {
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    sources: string[];
+    created_at: string;
+  }[];
+}
+
+export const reportV2Api = {
+  listChats: (accessToken: string, studentId: string, reportId: string) =>
+    apiRequest<{ threads: ChatThreadData[] }>(
+      `/api/students/${studentId}/reports/${reportId}/chats`,
+      { method: "GET" },
+      accessToken
+    ),
+  editCounsellorSection: (
+    accessToken: string,
+    studentId: string,
+    reportId: string,
+    sectionId: string,
+    body: { payload?: Record<string, unknown>; hidden?: boolean }
+  ) =>
+    apiRequest<{ status: string; section_id: string; edited_by_counsellor: boolean }>(
+      `/api/counsellor/students/${studentId}/reports/${reportId}/sections/${sectionId}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      accessToken
+    ),
+  listContentBlocks: (accessToken: string) =>
+    apiRequest<{ items: Record<string, unknown>[] }>("/api/admin/content-blocks", { method: "GET" }, accessToken),
+  upsertContentBlock: (accessToken: string, key: string, body: { title: string; body: string }) =>
+    apiRequest<Record<string, unknown>>(
+      `/api/admin/content-blocks/${key}`,
+      { method: "PUT", body: JSON.stringify(body) },
+      accessToken
+    ),
+  listCuratedResources: (accessToken: string) =>
+    apiRequest<{ items: Record<string, unknown>[] }>("/api/admin/curated-resources", { method: "GET" }, accessToken),
+  createCuratedResource: (accessToken: string, body: Record<string, unknown>) =>
+    apiRequest<Record<string, unknown>>(
+      "/api/admin/curated-resources",
+      { method: "POST", body: JSON.stringify(body) },
+      accessToken
+    ),
+  deleteCuratedResource: (accessToken: string, id: string) =>
+    apiRequest<{ status: string }>(`/api/admin/curated-resources/${id}`, { method: "DELETE" }, accessToken),
+};

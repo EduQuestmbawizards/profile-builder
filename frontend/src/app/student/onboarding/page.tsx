@@ -33,6 +33,15 @@ export default function StudentOnboardingPage() {
   const [targetMajor, setTargetMajor] = useState("");
   const [countriesText, setCountriesText] = useState("");
   const [budget, setBudget] = useState("");
+  const [favSubjectsText, setFavSubjectsText] = useState("");
+  const [weakSubjectsText, setWeakSubjectsText] = useState("");
+  const [apIbSubjectsText, setApIbSubjectsText] = useState("");
+  const [sportsText, setSportsText] = useState("");
+  const [activitiesText, setActivitiesText] = useState("");
+  const [leadershipText, setLeadershipText] = useState("");
+  const [testStatusText, setTestStatusText] = useState("");
+  const [scholarshipNeed, setScholarshipNeed] = useState("");
+  const [hoursPerWeek, setHoursPerWeek] = useState("");
 
   const [profilerData, setProfilerData] = useState<ProfilerRunData | null>(null);
   const [followUpAnswers, setFollowUpAnswers] = useState<Record<string, string>>({});
@@ -74,8 +83,17 @@ export default function StudentOnboardingPage() {
         );
         setHobbiesText((prof.hobbies || []).join(", "));
         setAchievementsText((prof.achievements || []).join("\n"));
-        setPrimaryGoal(prof.goals?.primary_goal || "");
-        setTargetMajor(prof.goals?.target_major || "");
+        setPrimaryGoal(String(prof.goals?.primary_goal || ""));
+        setTargetMajor(String(prof.goals?.target_major || ""));
+        setFavSubjectsText(String(prof.goals?.favourite_subjects || ""));
+        setWeakSubjectsText(String(prof.goals?.weak_subjects || ""));
+        setApIbSubjectsText(String(prof.goals?.ap_ib_subjects || ""));
+        setSportsText(String(prof.goals?.sports || ""));
+        setActivitiesText(String(prof.goals?.current_activities || ""));
+        setLeadershipText(String(prof.goals?.leadership_roles || ""));
+        setTestStatusText(String(prof.goals?.test_status || ""));
+        setScholarshipNeed(String(prof.goals?.scholarship_need || ""));
+        setHoursPerWeek(String(prof.goals?.hours_per_week_available || ""));
         setCountriesText((prof.countries || []).join(", "));
         setBudget(prof.budget || "");
         setStep(prof.onboarding_step || 1);
@@ -117,6 +135,15 @@ export default function StudentOnboardingPage() {
     const goals: Record<string, string> = {};
     if (primaryGoal.trim()) goals.primary_goal = primaryGoal.trim();
     if (targetMajor.trim()) goals.target_major = targetMajor.trim();
+    if (favSubjectsText.trim()) goals.favourite_subjects = favSubjectsText.trim();
+    if (weakSubjectsText.trim()) goals.weak_subjects = weakSubjectsText.trim();
+    if (apIbSubjectsText.trim()) goals.ap_ib_subjects = apIbSubjectsText.trim();
+    if (sportsText.trim()) goals.sports = sportsText.trim();
+    if (activitiesText.trim()) goals.current_activities = activitiesText.trim();
+    if (leadershipText.trim()) goals.leadership_roles = leadershipText.trim();
+    if (testStatusText.trim()) goals.test_status = testStatusText.trim();
+    if (scholarshipNeed.trim()) goals.scholarship_need = scholarshipNeed.trim();
+    if (hoursPerWeek.trim()) goals.hours_per_week_available = hoursPerWeek.trim();
 
     return {
       class_name: className.trim() || null,
@@ -171,6 +198,22 @@ export default function StudentOnboardingPage() {
     );
   }
 
+  const completenessScore = Math.min(
+    100,
+    (className.trim() ? 10 : 0) +
+      (board.trim() ? 10 : 0) +
+      (marksText.trim() ? 15 : 0) +
+      (hobbiesText.trim() ? 15 : 0) +
+      (achievementsText.trim() ? 10 : 0) +
+      (activitiesText.trim() ? 10 : 0) +
+      (primaryGoal.trim() ? 10 : 0) +
+      (targetMajor.trim() ? 10 : 0) +
+      (countriesText.trim() ? 5 : 0) +
+      (budget.trim() ? 5 : 0)
+  );
+  const showApIbField =
+    /ib|a-level|ap/i.test(board) || /us|usa|united states|uk/i.test(countriesText);
+
   const questions = profilerData?.profiler_output?.follow_up_questions || [];
   const needsFollowUp = Boolean(profilerData?.profiler_output?.needs_follow_up);
 
@@ -223,8 +266,28 @@ export default function StudentOnboardingPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>{STEP_TITLES[step - 1]}</CardTitle>
-            <CardDescription>Your progress is saved as a draft and can be edited anytime.</CardDescription>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>{STEP_TITLES[step - 1]}</CardTitle>
+                <CardDescription>Your progress is saved as a draft and can be edited anytime.</CardDescription>
+              </div>
+              <div className="text-right">
+                <div className="text-xs font-semibold text-slate-700">
+                  Profile Completeness: {completenessScore}%
+                </div>
+                <div className="w-36 h-2 rounded-full bg-slate-200 overflow-hidden mt-1">
+                  <div
+                    className={`h-full ${completenessScore < 60 ? "bg-amber-500" : "bg-emerald-600"}`}
+                    style={{ width: `${completenessScore}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+            {completenessScore < 60 && (
+              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Thin input gives generic output — add your subjects, hobbies, activities with roles, and specific goals for a deeply personalized report.
+              </div>
+            )}
           </CardHeader>
           <CardContent className="space-y-4">
             {step === 1 && (
@@ -259,34 +322,106 @@ export default function StudentOnboardingPage() {
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                   />
                 </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Favourite Subjects</label>
+                    <Input
+                      value={favSubjectsText}
+                      onChange={(e) => setFavSubjectsText(e.target.value)}
+                      placeholder="e.g. Economics, Mathematics"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Weak / Challenging Subjects</label>
+                    <Input
+                      value={weakSubjectsText}
+                      onChange={(e) => setWeakSubjectsText(e.target.value)}
+                      placeholder="e.g. Chemistry"
+                    />
+                  </div>
+                </div>
+                {showApIbField && (
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">
+                      AP / IB HL-SL Subjects (if applicable)
+                    </label>
+                    <Input
+                      value={apIbSubjectsText}
+                      onChange={(e) => setApIbSubjectsText(e.target.value)}
+                      placeholder="e.g. AP Microeconomics, AP Calculus BC, IB Math AA HL"
+                    />
+                  </div>
+                )}
               </>
             )}
 
             {step === 2 && (
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium text-slate-700">
-                  Hobbies &amp; Interests (comma-separated)
-                </label>
-                <Input
-                  value={hobbiesText}
-                  onChange={(e) => setHobbiesText(e.target.value)}
-                  placeholder="Robotics, Chess, Debate, Open-source coding"
-                />
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-slate-700">
+                    Hobbies &amp; 2–3 Key Interests (comma-separated)
+                  </label>
+                  <Input
+                    value={hobbiesText}
+                    onChange={(e) => setHobbiesText(e.target.value)}
+                    placeholder="Stock markets, Debate, Open-source coding"
+                  />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Sports / Athletics</label>
+                    <Input
+                      value={sportsText}
+                      onChange={(e) => setSportsText(e.target.value)}
+                      placeholder="e.g. Varsity Football, Badminton"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Weekly Free Hours Available</label>
+                    <Input
+                      value={hoursPerWeek}
+                      onChange={(e) => setHoursPerWeek(e.target.value)}
+                      placeholder="e.g. 8"
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
             {step === 3 && (
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium text-slate-700">
-                  Achievements &amp; Projects (one per line)
-                </label>
-                <textarea
-                  rows={4}
-                  value={achievementsText}
-                  onChange={(e) => setAchievementsText(e.target.value)}
-                  placeholder={"Regional Science Fair Finalist\nBuilt a weather tracker app"}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
-                />
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-slate-700">
+                    Achievements &amp; Projects (one per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={achievementsText}
+                    onChange={(e) => setAchievementsText(e.target.value)}
+                    placeholder={"Regional Science Fair Finalist\nBuilt a weather tracker app"}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-slate-700">
+                    Current Activities (include role &amp; duration, one per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={activitiesText}
+                    onChange={(e) => setActivitiesText(e.target.value)}
+                    placeholder={"School MUN Club — Secretary (2 years)\nCommunity Tutoring — Volunteer (6 months)"}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-slate-700">Leadership Roles</label>
+                  <Input
+                    value={leadershipText}
+                    onChange={(e) => setLeadershipText(e.target.value)}
+                    placeholder="e.g. Debate Captain, House Vice-Captain"
+                  />
+                </div>
               </div>
             )}
 
@@ -330,6 +465,24 @@ export default function StudentOnboardingPage() {
                     onChange={(e) => setBudget(e.target.value)}
                     placeholder="e.g. Under $25,000/year or Need scholarship"
                   />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Scholarship Need</label>
+                    <Input
+                      value={scholarshipNeed}
+                      onChange={(e) => setScholarshipNeed(e.target.value)}
+                      placeholder="e.g. Full scholarship / Partial aid / None"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Standardized Test Status</label>
+                    <Input
+                      value={testStatusText}
+                      onChange={(e) => setTestStatusText(e.target.value)}
+                      placeholder="e.g. SAT planned May, IELTS not taken"
+                    />
+                  </div>
                 </div>
               </div>
             )}
