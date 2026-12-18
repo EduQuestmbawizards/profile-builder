@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     per_page_timeout_seconds: int = 20
     research_max_workers: int = 6
     research_max_urls_per_section: int = 5
+    max_research_per_section: int = 6
     research_max_pages_per_run: int = 25
     daily_search_call_limit: int = 200
     dev_api_mode: str = "off"  # live | record | replay | off

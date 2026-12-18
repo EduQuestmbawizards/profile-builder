@@ -25,6 +25,7 @@ MIGRATION_001_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations
 MIGRATION_002_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "002_pb_admin.sql"
 MIGRATION_003_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "003_pb_phase2_onboarding.sql"
 MIGRATION_004_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "004_pb_phase4_cache.sql"
+MIGRATION_005_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "005_report_v2.sql"
 
 
 def get_test_db_url() -> str:
@@ -56,6 +57,9 @@ def db_url() -> str:
     os.environ["FRONTEND_URL"] = "http://localhost:3000"
     os.environ["SMTP_HOST"] = ""
     os.environ["SMTP_FROM_EMAIL"] = ""
+    os.environ["LLM_PROVIDER"] = "gemini"
+    os.environ["RESEARCH_APPROACH"] = "tavily"
+    os.environ["DEV_API_MODE"] = "off"
     os.environ["GEMINI_API_KEY"] = "test-gemini-key"
     os.environ["GEMINI_MODEL"] = "gemini-2.5-flash"
     os.environ["OPENAI_MODEL"] = "gpt-4o-mini"
@@ -143,6 +147,15 @@ def setup_local_supabase_db(db_url: str):
                     sql_004,
                 )
             cur.execute(sql_004)
+            sql_005 = MIGRATION_005_PATH.read_text(encoding="utf-8")
+            if not has_vector:
+                sql_005 = re.sub(r"\bvector\(\d+\)", "float8[]", sql_005)
+                sql_005 = re.sub(
+                    r"CREATE INDEX\s+pb_idx_report_chunks_embedding[\s\S]*?;",
+                    "",
+                    sql_005,
+                )
+            cur.execute(sql_005)
     yield
     close_pool()
 
@@ -157,6 +170,12 @@ def clean_pb_tables(db_url: str):
             cur.execute(
                 """
                 TRUNCATE TABLE
+                    pb_chat_messages,
+                    pb_chat_threads,
+                    pb_report_chunks,
+                    pb_report_sections,
+                    pb_curated_resources,
+                    pb_content_blocks,
                     pb_report_jobs,
                     pb_profiler_outputs,
                     pb_admin_audit_log,
