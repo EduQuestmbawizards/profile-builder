@@ -66,6 +66,7 @@ class _PipelineState(TypedDict, total=False):
 _WRITER_SYNTHESIS_PROMPT = """You are the Writer agent composing the Colleges and Roadmap sections from VERIFIED opportunities ONLY.
 
 STRICT SECTION 8 RULES:
+- Address the student directly as "you" (second person), NEVER in the third person as "the student".
 - Use ONLY the verified items provided in `verified_opportunities` for any URLs, dates, fees, or opportunity names.
 - NEVER invent a deadline, fee, link, statistic, or eligibility rule.
 - NEVER state admission guarantees or match percentages/chances.

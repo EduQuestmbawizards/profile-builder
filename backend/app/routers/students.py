@@ -1167,3 +1167,68 @@ def delete_roadmap_task(
             )
             if not cur.fetchone():
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+
+@router.get("/{student_id}/reports/{report_id}/pdf")
+def export_report_pdf(
+    student_id: str,
+    report_id: str,
+    user: Annotated[PbUser, Depends(get_current_pb_user)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+):
+    """Export a visible student report as a branded PDF using Playwright."""
+    from fastapi.responses import Response
+    from app.pdf_export import render_report_pdf
+
+    is_counsellor = _authorize_student_access(conn, user, student_id)
+    with conn.cursor() as cur:
+        if not is_counsellor:
+            cur.execute(
+                """
+                SELECT id::text, student_id::text, status::text, requires_review, sections, version, created_at
+                FROM pb_reports
+                WHERE id = %s AND student_id = %s
+                  AND (
+                      status = 'published'
+                      OR (
+                          requires_review = false
+                          AND NOT EXISTS (
+                              SELECT 1 FROM pb_counsellor_students WHERE student_id = %s
+                          )
+                      )
+                  )
+                """,
+                (report_id, student_id, student_id),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT id::text, student_id::text, status::text, requires_review, sections, version, created_at
+                FROM pb_reports
+                WHERE id = %s AND student_id = %s
+                """,
+                (report_id, student_id),
+            )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+        cur.execute("SELECT name FROM pb_users WHERE id = %s", (student_id,))
+        u_row = cur.fetchone()
+
+    student_name = str(u_row["name"]) if u_row else "You"
+    try:
+        pdf_bytes = render_report_pdf(dict(row), student_name=student_name)
+    except Exception as exc:
+        logger.exception("PDF export failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PDF export is unavailable. Ensure Playwright Chromium is installed.",
+        ) from exc
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="profile-report-v{row["version"]}.pdf"'
+        },
+    )

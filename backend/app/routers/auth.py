@@ -376,3 +376,17 @@ def get_me(
             detail="Account is not active in this application",
         )
     return me
+
+
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+def delete_own_pb_account(
+    user: Annotated[PbUser, Depends(get_current_pb_user)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> None:
+    """
+    Delete ONLY this user's pb_ rows (cascading from pb_users).
+    NEVER deletes or modifies auth.users (shared with another app).
+    """
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM pb_users WHERE id = %s", (user.id,))

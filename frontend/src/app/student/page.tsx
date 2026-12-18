@@ -7,6 +7,7 @@ import { Sparkles, RefreshCw, ClipboardList } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import {
   api,
+  downloadReportPdf,
   generateBasicReportStream,
   getDestinationForUser,
   studentApi,
@@ -129,6 +130,7 @@ export default function StudentDashboardPage() {
         { label: "Overview", href: "/student", active: true },
         { label: "Onboarding", href: "/student/onboarding" },
         { label: "Roadmap", href: "/student/roadmap" },
+        { label: "Settings", href: "/student/settings" },
       ]}
     >
       <div className="space-y-6">
@@ -152,6 +154,14 @@ export default function StudentDashboardPage() {
               <Sparkles className="h-4 w-4" />
               {generating ? "Generating..." : "Generate Report"}
             </Button>
+            {latestReport && token && (
+              <Button
+                variant="outline"
+                onClick={() => downloadReportPdf(token, user.id, latestReport.id).catch((e) => setGenError(e.message))}
+              >
+                Export PDF
+              </Button>
+            )}
           </div>
         </div>
 

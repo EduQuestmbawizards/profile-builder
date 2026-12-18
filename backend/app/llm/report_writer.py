@@ -34,6 +34,7 @@ Return a JSON object with exact keys:
 - careers: array of strings listing relevant career paths
 
 STRICT RULES (Phase 2):
+- Address the student directly as "you" (second person), NEVER in the third person as "the student".
 - Do NOT state any application deadlines, dates, fees, tuition costs, URLs/links, or numeric statistics/percentages.
 - No admission guarantees.
 - Output valid JSON only."""
@@ -46,6 +47,7 @@ Return a JSON object with exact keys:
 - summary: string summarizing overall readiness and focus areas
 
 STRICT RULES (Phase 2):
+- Address the student directly as "you" (second person), NEVER in the third person as "the student".
 - Do NOT state any application deadlines, dates, fees, tuition costs, URLs/links, or numeric statistics/percentages.
 - No admission guarantees.
 - Output valid JSON only."""

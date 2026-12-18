@@ -603,3 +603,32 @@ export const counsellorApi = {
   listDeadlines: (accessToken: string) =>
     apiRequest<UpcomingDeadlineData[]>("/api/counsellor/deadlines", { method: "GET" }, accessToken),
 };
+
+
+export async function downloadReportPdf(
+  accessToken: string,
+  studentId: string,
+  reportId: string
+): Promise<void> {
+  const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const res = await fetch(`${apiBase}/api/students/${studentId}/reports/${reportId}/pdf`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error("Unable to export PDF right now.");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `profile-report-${reportId}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function deleteOwnAccount(accessToken: string): Promise<void> {
+  return apiRequest<void>("/api/auth/account", { method: "DELETE" }, accessToken);
+}
