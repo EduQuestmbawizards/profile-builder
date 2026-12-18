@@ -7,16 +7,20 @@
 
 ---
 
-## 0. Current status (17 Dec 2026)
+## 0. Current status (18 Dec 2026)
 
 | Work | Status |
 |---|---|
-| Phase 1: setup, auth, roles, invite codes, guardian consent, RLS | Built, tested |
-| `001_pb_initial_schema.sql` | Applied to remote Supabase. Never edit or re-run |
-| Phase 1B: instant signup, admin dashboard, revoke/restore, audit log | Built, 18/18 tests passing on local Postgres 16 |
-| `002_pb_admin.sql` | Reviewed. Check with the owner whether it has been applied. Never edit; run at most once |
-| Manual end-to-end test in browser, git commit | Owner to confirm |
-| Phase 2 onwards | Not started |
+| Phase 1 & 1B: auth, roles, invite codes, guardian consent, admin dashboard, RLS | Built, tested |
+| `001_pb_initial_schema.sql`, `002_pb_admin.sql`, `003_pb_phase2_onboarding.sql` | Applied to remote Supabase. Never edit or re-run |
+| `004_pb_phase4_cache.sql` | Ready to apply in Supabase SQL Editor |
+| Phase 2: onboarding wizard, Profiler agent, basic report with SSE progress | Built, tested (current LLM provider: OpenAI, set via `LLM_PROVIDER=openai`) |
+| Phase 3 + Dossier Redesign: Planner, Researcher (`grounded` / `tavily`), Verifier, Writer in LangGraph | Built, tested (mocked) |
+| Zero-cost Dev Mode (`DEV_API_MODE=live|record|replay|off`, per-run caps, `mode=section`) | Built, tested |
+| Phase 4: `pb_opportunities` & `pb_facts` pgvector cache with per-fact expiry | Built, tested |
+| Phase 5: Item detail page, Ask AI chat, Add to roadmap, Roadmap tracker | Built, tested |
+| Phase 6: Counsellor student workspace, report editor, publish flow, private notes, deadlines | Built, tested |
+| Phase 7: Branded PDF export (Playwright), mobile responsiveness, empty/error states, `pb_` account deletion | Built, tested |
 
 Open before public launch:
 - [ ] Review the other app's RLS policies: anyone who signs up here is also an `authenticated` user for that app
@@ -140,9 +144,11 @@ Cache expiry per fact: deadlines and openings 3 days, fees and eligibility 30 da
 
 ---
 
-## 9. Prompts to paste in Antigravity
+## 9. Implementation Status Notes
 
-Phase 1 and 1B are done. Start from Phase 2.
+All phases (1, 1B, 2, 3 + Dossier Redesign, 4, 5, 6, 7, and Zero-Cost Dev Mode) are implemented and tested on local PostgreSQL 16.
+- Current LLM provider is **OpenAI** (`LLM_PROVIDER=openai`, `OPENAI_MODEL` from env, `OPENAI_EMBEDDING_MODEL` outputting 1536 dimensions), with Gemini also supported via `LLM_PROVIDER=gemini`.
+- Remaining owner steps: apply `db/pb_migrations/004_pb_phase4_cache.sql` in Supabase SQL Editor and run one live recording (`DEV_API_MODE=record`) if desired.
 
 ### Phase 2: Onboarding and basic report
 ```

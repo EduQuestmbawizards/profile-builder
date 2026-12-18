@@ -69,7 +69,9 @@ def call_gemini_json(
     if provider not in ("openai", "gemini"):
         raise LLMError(f"Unsupported LLM provider: {settings.llm_provider}")
 
-    model_name = settings.openai_model if provider == "openai" else settings.gemini_model
+    model_name = settings.openai_model.strip() if provider == "openai" else settings.gemini_model.strip()
+    if not model_name:
+        raise LLMError("LLM model name is not configured in env")
     request_spec = {
         "provider": provider,
         "model": model_name,

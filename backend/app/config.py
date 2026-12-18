@@ -29,9 +29,9 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     research_approach: str = "tavily"  # grounded | tavily
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = ""
     openai_api_key: str = ""
-    openai_model: str = "gpt-4o-mini"
+    openai_model: str = ""
     openai_embedding_model: str = ""
     tavily_api_key: str = ""
     firecrawl_api_key: str = ""

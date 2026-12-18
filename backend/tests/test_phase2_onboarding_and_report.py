@@ -423,9 +423,9 @@ def test_basic_report_requires_review_rate_limit_and_llm_failure_no_partial_repo
         assert job["status"] == "failed"
         assert job["error_message"] == "Report generation failed. Please retry."
 
-    # 2. Immediate retry hits 429 rate limit
-    rate_res = client.post(f"/api/students/{s_id}/reports/generate", headers=s_headers)
-    assert rate_res.status_code == 429
+    # 2. Failed jobs do not count toward rate limits, so immediate retry is allowed
+    retry_res = client.post(f"/api/students/{s_id}/reports/generate", headers=s_headers)
+    assert retry_res.status_code == 200
 
     # 3. With cooldown cleared and working LLM -> creates draft report with requires_review=True
     def ok_post(url, json=None, timeout=None):

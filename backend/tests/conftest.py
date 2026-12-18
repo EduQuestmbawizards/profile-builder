@@ -58,6 +58,7 @@ def db_url() -> str:
     os.environ["SMTP_FROM_EMAIL"] = ""
     os.environ["GEMINI_API_KEY"] = "test-gemini-key"
     os.environ["GEMINI_MODEL"] = "gemini-2.5-flash"
+    os.environ["OPENAI_MODEL"] = "gpt-4o-mini"
     os.environ["OPENAI_EMBEDDING_MODEL"] = "text-embedding-3-small"
     get_settings.cache_clear()
     close_pool()

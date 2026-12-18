@@ -4,9 +4,30 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import close_pool
 from app.routers import admin, auth, consent, counsellor, students
+
+
+def validate_startup_config(settings: Settings) -> None:
+    """Fail closed on startup in non-dev modes if required keys or model names are missing."""
+    is_dev = settings.app_env.strip().lower() == "development"
+    is_replay = settings.dev_api_mode.strip().lower() == "replay"
+    if is_dev or is_replay:
+        return
+
+    provider = settings.llm_provider.strip().lower()
+    if provider == "openai":
+        if not settings.openai_api_key.strip() or not settings.openai_model.strip():
+            raise RuntimeError("Startup failed: OPENAI_API_KEY and OPENAI_MODEL are required in non-dev mode")
+    elif provider == "gemini":
+        if not settings.gemini_api_key.strip() or not settings.gemini_model.strip():
+            raise RuntimeError("Startup failed: GEMINI_API_KEY and GEMINI_MODEL are required in non-dev mode")
+    else:
+        raise RuntimeError(f"Startup failed: unsupported LLM_PROVIDER '{settings.llm_provider}'")
+
+    if not settings.tavily_api_key.strip() or not settings.firecrawl_api_key.strip():
+        raise RuntimeError("Startup failed: TAVILY_API_KEY and FIRECRAWL_API_KEY are required in non-dev mode")
 
 
 def _configure_logging() -> None:
@@ -32,6 +53,7 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     _configure_logging()
     settings = get_settings()
+    validate_startup_config(settings)
     app = FastAPI(
         title="AI Profile Builder API",
         version="0.1.0",

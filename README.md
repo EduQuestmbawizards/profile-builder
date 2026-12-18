@@ -1,4 +1,4 @@
-# AI Profile Builder (Phase 1)
+# AI Profile Builder
 
 Personalised college-profile report and roadmap builder for students and counsellors.
 
@@ -7,12 +7,14 @@ Personalised college-profile report and roadmap builder for students and counsel
 > **Important:** This project shares a Supabase database with another application. All objects created by this app use the `pb_` prefix. Do **not** run `supabase db push` or `supabase db reset`.
 
 1. Open your Supabase project -> **SQL Editor**.
-2. Confirm `pgvector` is enabled (if `vector` extension is not enabled yet, enable it first or ask before running).
+2. Confirm `pgvector` is enabled (`CREATE EXTENSION IF NOT EXISTS vector;`).
 3. Run each migration **once, in order**, in the SQL Editor:
    - First: [`db/pb_migrations/001_pb_initial_schema.sql`](db/pb_migrations/001_pb_initial_schema.sql)
    - Second: [`db/pb_migrations/002_pb_admin.sql`](db/pb_migrations/002_pb_admin.sql)
-   - Both run inside a single `BEGIN; ... COMMIT;` transaction and fail cleanly on any name clash. Never edit or re-run an applied migration.
-   - Separate rollback scripts are provided at [`db/pb_migrations/001_pb_initial_schema_rollback.sql`](db/pb_migrations/001_pb_initial_schema_rollback.sql) and [`db/pb_migrations/002_pb_admin_rollback.sql`](db/pb_migrations/002_pb_admin_rollback.sql) if you ever need to revert them.
+   - Third: [`db/pb_migrations/003_pb_phase2_onboarding.sql`](db/pb_migrations/003_pb_phase2_onboarding.sql)
+   - Fourth: [`db/pb_migrations/004_pb_phase4_cache.sql`](db/pb_migrations/004_pb_phase4_cache.sql)
+   - Each runs inside a single `BEGIN; ... COMMIT;` transaction and fails cleanly on any name clash. Never edit or re-run an applied migration.
+   - Matching rollback scripts are provided in `db/pb_migrations/*_rollback.sql`.
 
 ## 2. Creating the First Admin & Approving Counsellors
 
@@ -46,11 +48,19 @@ WHERE email = 'counsellor@example.com'
   AND role = 'counsellor';
 ```
 
-## 3. Environment Setup
+## 3. Environment Setup & Zero-Cost Dev Mode
 
 Copy [`.env.example`](.env.example):
-- To `backend/.env` (fill `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `APP_ENV=development`).
+- To `backend/.env` (fill `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_EMBEDDING_MODEL`, `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, and `APP_ENV=development`).
 - To `frontend/.env.local` (fill `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_URL=http://localhost:8000`).
+
+### Zero-Cost Dev Mode (`DEV_API_MODE`)
+- `DEV_API_MODE=off` or `live`: normal API calls.
+- `DEV_API_MODE=record`: records every LLM, Tavily, Firecrawl, grounded-search, and embedding response under `backend/.dev_recordings/` (gitignored, hashed filenames, no keys or PII).
+- `DEV_API_MODE=replay`: serves strictly from `backend/.dev_recordings/` with zero live paid API calls (fails with a clear error if a recording is missing).
+
+### Dev Rate-Limit Values
+Production defaults stay strict (`REPORT_RATE_LIMIT_COOLDOWN_SECONDS=30`, `REPORT_RATE_LIMIT_HOURLY_MAX=5`). Failed report jobs do not count toward rate limits. In local development (`backend/.env`), you can relax them if needed (e.g. `REPORT_RATE_LIMIT_COOLDOWN_SECONDS=5`, `REPORT_RATE_LIMIT_HOURLY_MAX=30`).
 
 ## 4. Run Backend (FastAPI)
 
@@ -58,6 +68,7 @@ Copy [`.env.example`](.env.example):
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 ```
 

@@ -471,14 +471,15 @@ def generate_basic_report(
                     (student_id, stale_seconds),
                 )
 
-                # Per-user rate limiting
+                # Per-user rate limiting (counts completed jobs only, never failed)
                 cur.execute(
                     """
                     SELECT
-                        COUNT(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hourly_count,
+                        COUNT(*) FILTER (WHERE status = 'completed' AND created_at > now() - interval '1 hour') AS hourly_count,
                         EXISTS (
                             SELECT 1 FROM pb_report_jobs
                             WHERE triggered_by = %s
+                              AND status = 'completed'
                               AND created_at > now() - (%s || ' seconds')::interval
                         ) AS in_cooldown
                     FROM pb_report_jobs
