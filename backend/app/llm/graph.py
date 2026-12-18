@@ -19,6 +19,7 @@ from app.llm.report_writer import (
     ProfileAnalysisSection,
     run_basic_report_writer,
 )
+from app.llm.report_v2_builder import build_report_v2, load_curated_candidates
 from app.llm.verifier import VerifiedOpportunity
 
 
@@ -42,6 +43,9 @@ class RoadmapStep(BaseModel):
 
 
 class FullReportSections(BaseModel):
+    schema_version: int = 2
+    sections_order: list[str] = Field(default_factory=list)
+    sections_v2: dict[str, Any] = Field(default_factory=dict)
     field_overview: FieldOverviewSection
     profile_analysis: ProfileAnalysisSection
     competitions: list[VerifiedOpportunity] = Field(default_factory=list)
@@ -162,6 +166,10 @@ def run_phase3_langgraph(
             "summer_programs",
             "projects_and_research",
             "colleges",
+            "online_courses",
+            "journals_and_platforms",
+            "portfolio_resources",
+            "recommended_online_programs",
         ]
         cats: list[ResearchCategory] = (
             [section_only]  # type: ignore[list-item]
@@ -170,11 +178,15 @@ def run_phase3_langgraph(
         )
 
         conn_factory = None
+        curated_cands: dict[str, list[str]] | None = None
         try:
             pool = get_pool()
             conn_factory = pool.connection
+            with pool.connection() as c:
+                curated_cands = load_curated_candidates(c, target_fields=target_fields)
         except Exception:
             conn_factory = None
+            curated_cands = load_curated_candidates(None, target_fields=target_fields)
 
         dossiers = research_dossiers(
             categories=cats,
@@ -186,6 +198,7 @@ def run_phase3_langgraph(
             on_step=on_step,
             conn_factory=conn_factory,
             today=today,
+            curated_candidates=curated_cands,
         )
         verified = [dossier_to_verified_opportunity(d) for d in dossiers]
         logger.info("Dossier research: verified=%d elapsed_s=%.2f", len(verified), time.monotonic() - t0)
@@ -210,9 +223,13 @@ def run_phase3_langgraph(
             "summer_programs": [],
             "projects_and_research": [],
             "colleges": [],
+            "online_courses": [],
+            "journals_and_platforms": [],
+            "portfolio_resources": [],
+            "recommended_online_programs": [],
         }
         for v in verified:
-            by_cat[v.category].append(v)
+            by_cat.setdefault(v.category, []).append(v)
 
         synth_raw = call_gemini_json(
             system_prompt=_WRITER_SYNTHESIS_PROMPT,
@@ -265,7 +282,49 @@ def run_phase3_langgraph(
                 )
             )
 
+        v2_conn = None
+        try:
+            with get_pool().connection() as c:
+                v2_report = build_report_v2(
+                    conn=c,
+                    sanitized_profile=state["sanitized_profile"],
+                    profiler_output=state["profiler_output"],
+                    field_overview=basic.field_overview.model_dump(),
+                    profile_analysis=basic.profile_analysis.model_dump(),
+                    verified_by_cat={
+                        k: [item.model_dump() for item in lst]
+                        for k, lst in by_cat.items()
+                    },
+                    colleges=[c_item.model_dump() for c_item in colleges],
+                    roadmap=[r_item.model_dump() for r_item in roadmap],
+                    settings=settings,
+                    today=today,
+                    on_step=on_step,
+                    llm_fn=call_gemini_json,
+                )
+        except Exception:
+            v2_report = build_report_v2(
+                conn=None,
+                sanitized_profile=state["sanitized_profile"],
+                profiler_output=state["profiler_output"],
+                field_overview=basic.field_overview.model_dump(),
+                profile_analysis=basic.profile_analysis.model_dump(),
+                verified_by_cat={
+                    k: [item.model_dump() for item in lst]
+                    for k, lst in by_cat.items()
+                },
+                colleges=[c_item.model_dump() for c_item in colleges],
+                roadmap=[r_item.model_dump() for r_item in roadmap],
+                settings=settings,
+                today=today,
+                on_step=on_step,
+                llm_fn=call_gemini_json,
+            )
+
         sections = FullReportSections(
+            schema_version=2,
+            sections_order=v2_report.sections_order,
+            sections_v2={k: v.model_dump() for k, v in v2_report.sections.items()},
             field_overview=basic.field_overview,
             profile_analysis=basic.profile_analysis,
             competitions=by_cat["competitions"],

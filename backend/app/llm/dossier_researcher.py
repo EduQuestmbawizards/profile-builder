@@ -553,11 +553,12 @@ def research_dossiers(
     on_step: Callable[[str], None] | None = None,
     conn_factory: Callable[[], Any] | None = None,
     today: date | None = None,
+    curated_candidates: dict[str, list[str]] | None = None,
 ) -> list[VerifiedDossier]:
     """
     Unified dossier research interface supporting RESEARCH_APPROACH=grounded|tavily (default tavily).
     Checks memory_cache (pb_opportunities & pb_facts) when conn_factory and OPENAI_EMBEDDING_MODEL are set.
-    For each category: suggests 5-8 names only, then researches up to 3 per section.
+    For each category: suggests 5-8 names only, then researches up to max_research_per_section.
     """
     approach = (settings.research_approach or "tavily").strip().lower()
     if approach not in ("grounded", "tavily"):
@@ -567,15 +568,33 @@ def research_dossiers(
     p_emails = pii_emails or []
     results: list[VerifiedDossier] = []
     parent_budget = get_run_budget()
+    max_per_section = max(1, int(getattr(settings, "max_research_per_section", _MAX_DOSSIERS_PER_SECTION)))
+
+    fields_blob = " ".join(
+        str(x).lower()
+        for x in (
+            (student_context.get("target_fields") or [])
+            + (student_context.get("interests") or [])
+        )
+    )
+    is_creative_portfolio = any(
+        kw in fields_blob for kw in ("art", "arts", "film", "design", "architecture", "media", "animation")
+    )
 
     tasks: list[tuple[ResearchCategory, str]] = []
+    seen_task_keys: set[tuple[str, str]] = set()
     for cat in categories:
         _check_deadline(deadline_monotonic)
         if on_step:
             on_step(f"Suggesting {cat} candidates")
         names = suggest_candidate_names(category=cat, student_context=student_context, settings=settings)
-        for nm in names[:_MAX_DOSSIERS_PER_SECTION]:
-            tasks.append((cat, nm))
+        if cat == "portfolio_resources" and not is_creative_portfolio:
+            names = [n for n in names if "slideroom" not in n.lower()]
+        for nm in names[:max_per_section]:
+            key = (cat, nm.strip().lower())
+            if key not in seen_task_keys:
+                seen_task_keys.add(key)
+                tasks.append((cat, nm))
 
     if not tasks:
         return []
@@ -674,5 +693,31 @@ def research_dossiers(
         raise
     else:
         executor.shutdown(wait=False)
+
+    # Empty-section fallback: if any requested category yielded 0 verified items and curated_candidates
+    # has entries for that category, try verifying up to 2 curated candidates before returning empty.
+    if curated_candidates:
+        by_cat_counts = Counter(d.category for d in results)
+        fallback_tasks: list[tuple[ResearchCategory, str]] = []
+        for cat in categories:
+            if by_cat_counts.get(cat, 0) > 0:
+                continue
+            for cand_name in (curated_candidates.get(cat) or [])[:2]:
+                if cat == "portfolio_resources" and not is_creative_portfolio and "slideroom" in cand_name.lower():
+                    continue
+                key = (cat, cand_name.strip().lower())
+                if key not in seen_task_keys:
+                    seen_task_keys.add(key)
+                    fallback_tasks.append((cat, cand_name))
+        for cat, nm in fallback_tasks:
+            _check_deadline(deadline_monotonic)
+            try:
+                d = _run_one(cat, nm)
+                if d is not None:
+                    results.append(d)
+            except LLMError:
+                raise
+            except Exception as exc:
+                logger.warning("Curated fallback failed for %s/%s: %s", cat, nm, exc)
 
     return results

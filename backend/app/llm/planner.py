@@ -13,6 +13,10 @@ ResearchCategory = Literal[
     "summer_programs",
     "projects_and_research",
     "colleges",
+    "online_courses",
+    "journals_and_platforms",
+    "portfolio_resources",
+    "recommended_online_programs",
 ]
 
 

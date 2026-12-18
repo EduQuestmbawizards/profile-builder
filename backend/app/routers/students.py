@@ -10,6 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_pool
@@ -18,6 +19,7 @@ from app.llm.gemini_client import LLMError, call_gemini_json
 from app.llm.graph import run_phase3_langgraph
 from app.llm.memory_cache import research_with_cache
 from app.llm.profiler import ProfilerOutput, run_profiler
+from app.llm.rag_chat import answer_scoped_question, index_report_chunks
 from app.llm.report_writer import run_basic_report_writer
 from app.llm.researcher import firecrawl_scrape, is_safe_public_url
 from app.llm.sanitizer import sanitize_profile_for_llm
@@ -668,10 +670,17 @@ def generate_basic_report(
                         version_row = cur.fetchone()
                         next_version = int(version_row["next_version"]) if version_row else 1
 
+                        schema_ver = int(sections_dict.get("schema_version") or 1)
+                        if schema_ver == 2 and isinstance(sections_dict.get("sections_v2"), dict):
+                            first_name = (pii.get("student_name") or "Student").strip().split()[0]
+                            cov = sections_dict["sections_v2"].get("cover")
+                            if isinstance(cov, dict) and isinstance(cov.get("payload"), dict):
+                                cov["payload"]["student_first_name"] = first_name
+
                         cur.execute(
                             """
-                            INSERT INTO pb_reports (student_id, status, requires_review, sections, version)
-                            VALUES (%s, 'draft', %s, %s::jsonb, %s)
+                            INSERT INTO pb_reports (student_id, status, requires_review, sections, version, schema_version)
+                            VALUES (%s, 'draft', %s, %s::jsonb, %s, %s)
                             RETURNING id::text, student_id::text, status::text, requires_review,
                                       sections, version, created_at
                             """,
@@ -680,6 +689,7 @@ def generate_basic_report(
                                 requires_review,
                                 psycopg.types.json.Jsonb(sections_dict),
                                 next_version,
+                                schema_ver,
                             ),
                         )
                         report_row = cur.fetchone()
@@ -690,6 +700,34 @@ def generate_basic_report(
                             "UPDATE pb_report_jobs SET report_id = %s WHERE id = %s",
                             (report_row["id"], job_id),
                         )
+
+                        if schema_ver == 2 and isinstance(sections_dict.get("sections_v2"), dict):
+                            for sec_id, sec_obj in sections_dict["sections_v2"].items():
+                                if not isinstance(sec_obj, dict):
+                                    continue
+                                cur.execute(
+                                    """
+                                    INSERT INTO pb_report_sections (
+                                        report_id, section_id, section_class, status, payload, quality_score, sort_order
+                                    )
+                                    VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)
+                                    ON CONFLICT (report_id, section_id) DO UPDATE SET
+                                        status = CASE WHEN pb_report_sections.edited_by_counsellor THEN pb_report_sections.status ELSE EXCLUDED.status END,
+                                        payload = CASE WHEN pb_report_sections.edited_by_counsellor THEN pb_report_sections.payload ELSE EXCLUDED.payload END,
+                                        quality_score = EXCLUDED.quality_score,
+                                        sort_order = EXCLUDED.sort_order,
+                                        updated_at = now()
+                                    """,
+                                    (
+                                        report_row["id"],
+                                        sec_id,
+                                        str(sec_obj.get("section_class") or "P"),
+                                        str(sec_obj.get("status") or "completed"),
+                                        psycopg.types.json.Jsonb(sec_obj.get("payload") or {}),
+                                        psycopg.types.json.Jsonb(sec_obj.get("quality_score") or {}),
+                                        int(sec_obj.get("sort_order") or 0),
+                                    ),
+                                )
 
                         roadmap_steps = sections_dict.get("roadmap") or []
                         if isinstance(roadmap_steps, list) and roadmap_steps and not requires_review:
@@ -716,6 +754,18 @@ def generate_basic_report(
                                         """,
                                         (student_id, title_txt[:240], due_val),
                                     )
+
+            try:
+                with pool.connection() as c:
+                    index_report_chunks(
+                        c,
+                        report_id=report_row["id"],
+                        student_id=student_id,
+                        report_sections=sections_dict,
+                        settings=settings,
+                    )
+            except Exception:
+                logger.warning("RAG chunk indexing skipped for report %s", report_row["id"])
 
             report_payload = StudentReportSummaryResponse(**report_row).model_dump(mode="json")
             yield _sse_event({"type": "done", "report": report_payload})
@@ -1007,7 +1057,7 @@ def ask_about_report_item(
     )
     profile, pii = _fetch_profile_and_pii(conn, student_id)
     sanitized_profile = sanitize_profile_for_llm(
-        profile,
+        profile or {},
         student_name=pii["student_name"],
         student_email=pii["student_email"],
         guardian_name=pii["guardian_name"],
@@ -1260,3 +1310,137 @@ def export_report_pdf(
             "Content-Disposition": f'attachment; filename="profile-report-v{row["version"]}.pdf"'
         },
     )
+
+
+class ScopedAskScope(BaseModel):
+    section_id: str = Field(..., min_length=1, max_length=120)
+    item_id: str = Field(default="", max_length=240)
+    point_title: str = Field(default="", max_length=240)
+
+
+class ScopedAskRequest(BaseModel):
+    scope: ScopedAskScope
+    message: str = Field(..., min_length=2, max_length=1000)
+    thread_id: str | None = None
+
+
+@router.post("/{student_id}/reports/{report_id}/ask")
+def ask_about_report_point_sse(
+    student_id: str,
+    report_id: str,
+    payload: ScopedAskRequest,
+    user: Annotated[PbUser, Depends(get_current_pb_user)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> StreamingResponse:
+    """Per-point RAG Ask AI endpoint (SSE streaming) backed by pb_report_chunks and pb_chat_threads/messages."""
+    is_counsellor = _authorize_student_access(conn, user, student_id)
+    _check_ask_ai_rate_limit(user.id, settings)
+
+    # Verify report visibility
+    with conn.cursor(row_factory=dict_row) as cur:
+        if not is_counsellor:
+            cur.execute(
+                """
+                SELECT id::text, sections FROM pb_reports
+                WHERE id = %s AND student_id = %s
+                  AND (
+                      status = 'published'
+                      OR (
+                          requires_review = false
+                          AND NOT EXISTS (SELECT 1 FROM pb_counsellor_students WHERE student_id = %s)
+                      )
+                  )
+                """,
+                (report_id, student_id, student_id),
+            )
+        else:
+            cur.execute(
+                "SELECT id::text, sections FROM pb_reports WHERE id = %s AND student_id = %s",
+                (report_id, student_id),
+            )
+        report_row = cur.fetchone()
+        if not report_row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+
+    profile, pii = _fetch_profile_and_pii(conn, student_id)
+    sanitized_profile = sanitize_profile_for_llm(
+        profile or {},
+        student_name=pii["student_name"],
+        student_email=pii["student_email"],
+        guardian_name=pii["guardian_name"],
+        guardian_email=pii["guardian_email"],
+    )
+
+    def _event_stream():
+        yield _sse_event({"type": "step", "step": "Retrieving verified report context"})
+        try:
+            with get_pool().connection() as c:
+                # Ensure chunks exist if report was created before RAG indexing
+                with c.cursor(row_factory=dict_row) as cur:
+                    cur.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pb_report_chunks WHERE report_id = %s) AS has_chunks",
+                        (report_id,),
+                    )
+                    row_hc = cur.fetchone()
+                    has_chunks = bool(row_hc and row_hc.get("has_chunks"))
+                if not has_chunks:
+                    index_report_chunks(
+                        c,
+                        report_id=report_id,
+                        student_id=student_id,
+                        report_sections=report_row.get("sections") or {},
+                        settings=settings,
+                    )
+                res = answer_scoped_question(
+                    c,
+                    report_id=report_id,
+                    student_id=student_id,
+                    section_id=payload.scope.section_id,
+                    item_id=payload.scope.item_id,
+                    point_title=payload.scope.point_title,
+                    question=payload.message,
+                    sanitized_profile=sanitized_profile,
+                    thread_id=payload.thread_id,
+                    settings=settings,
+                )
+            yield _sse_event({"type": "done", **res})
+        except Exception as exc:
+            logger.exception("Scoped Ask AI failed for report %s", report_id)
+            yield _sse_event({"type": "error", "message": "Unable to answer right now. Please retry."})
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream")
+
+
+@router.get("/{student_id}/reports/{report_id}/chats")
+def list_report_chats(
+    student_id: str,
+    report_id: str,
+    user: Annotated[PbUser, Depends(get_current_pb_user)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    """List Ask AI threads and messages for a report (student own or assigned consented counsellor)."""
+    _authorize_student_access(conn, user, student_id)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT id::text, section_id, item_id, point_title, created_at, updated_at
+            FROM pb_chat_threads
+            WHERE report_id = %s AND student_id = %s
+            ORDER BY updated_at DESC
+            """,
+            (report_id, student_id),
+        )
+        threads = cur.fetchall()
+        for th in threads:
+            cur.execute(
+                """
+                SELECT id::text, role, content, sources, created_at
+                FROM pb_chat_messages
+                WHERE thread_id = %s
+                ORDER BY created_at ASC
+                """,
+                (th["id"],),
+            )
+            th["messages"] = cur.fetchall()
+    return {"threads": threads}

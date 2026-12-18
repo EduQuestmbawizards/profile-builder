@@ -316,6 +316,8 @@ def save_opportunity_and_facts(
     edition_year: int | None,
     country: str,
     track: str = "",
+    section_kind: str = "",
+    field_tags: list[str] | None = None,
     data: dict[str, Any],
     embedding: list[float] | None,
     facts: dict[str, tuple[str, str]],
@@ -347,10 +349,12 @@ def save_opportunity_and_facts(
             if emb_param is not None:
                 cur.execute(
                     f"""
-                    INSERT INTO pb_opportunities (type, name, edition_year, country, track, data, embedding)
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s{cast})
+                    INSERT INTO pb_opportunities (type, name, edition_year, country, track, section_kind, field_tags, data, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s{cast})
                     ON CONFLICT (type, lower(name), COALESCE(edition_year, 0), COALESCE(lower(country), ''), lower(track))
                     DO UPDATE SET
+                        section_kind = CASE WHEN EXCLUDED.section_kind <> '' THEN EXCLUDED.section_kind ELSE pb_opportunities.section_kind END,
+                        field_tags = CASE WHEN cardinality(EXCLUDED.field_tags) > 0 THEN EXCLUDED.field_tags ELSE pb_opportunities.field_tags END,
                         data = EXCLUDED.data,
                         embedding = COALESCE(EXCLUDED.embedding, pb_opportunities.embedding),
                         updated_at = now()
@@ -362,6 +366,8 @@ def save_opportunity_and_facts(
                         edition_year,
                         country.strip(),
                         track.strip(),
+                        (section_kind or opp_type).strip(),
+                        [str(t).strip().lower() for t in (field_tags or []) if str(t).strip()],
                         psycopg.types.json.Jsonb(public_data),
                         emb_param,
                     ),

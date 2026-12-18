@@ -514,3 +514,114 @@ def list_audit_logs(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/content-blocks")
+def list_content_blocks(
+    _admin: Annotated[PbUser, Depends(require_admin)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    from app.seed_v2 import ensure_v2_seeds
+
+    ensure_v2_seeds(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT DISTINCT ON (key) id::text, key, version, locale, title, body, metadata, editable_by_admin, is_active, updated_at
+            FROM pb_content_blocks
+            ORDER BY key, version DESC
+            """
+        )
+        return {"items": cur.fetchall()}
+
+
+@router.put("/content-blocks/{key}")
+def upsert_content_block(
+    key: str,
+    payload: dict[str, Any],
+    admin: Annotated[PbUser, Depends(require_admin)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    title = str(payload.get("title") or "").strip()
+    body = str(payload.get("body") or "")
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 AS next_v FROM pb_content_blocks WHERE key = %s AND locale = 'en'",
+                (key,),
+            )
+            next_v = int(cur.fetchone()["next_v"])
+            cur.execute(
+                """
+                INSERT INTO pb_content_blocks (key, version, locale, title, body, metadata, updated_by, is_active)
+                VALUES (%s, %s, 'en', %s, %s, %s::jsonb, %s, true)
+                RETURNING id::text, key, version, title, body, metadata, updated_at
+                """,
+                (key, next_v, title, body, psycopg.types.json.Jsonb(metadata), admin.id),
+            )
+            return cur.fetchone()
+
+
+@router.get("/curated-resources")
+def list_curated_resources(
+    _admin: Annotated[PbUser, Depends(require_admin)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    from app.seed_v2 import ensure_v2_seeds
+
+    ensure_v2_seeds(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id::text, section_kind, name, url, provider_or_organizer,
+                   field_tags, grade_bands, country_tags, notes, is_active, updated_at
+            FROM pb_curated_resources
+            ORDER BY section_kind, name
+            """
+        )
+        return {"items": cur.fetchall()}
+
+
+@router.post("/curated-resources", status_code=status.HTTP_201_CREATED)
+def create_curated_resource(
+    payload: dict[str, Any],
+    _admin: Annotated[PbUser, Depends(require_admin)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO pb_curated_resources (
+                    section_kind, name, url, provider_or_organizer,
+                    field_tags, grade_bands, country_tags, notes, is_active
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, true)
+                RETURNING id::text, section_kind, name, url, provider_or_organizer,
+                          field_tags, grade_bands, country_tags, notes, is_active
+                """,
+                (
+                    str(payload.get("section_kind") or "competitions"),
+                    str(payload.get("name") or "").strip(),
+                    str(payload.get("url") or "").strip(),
+                    str(payload.get("provider_or_organizer") or "").strip(),
+                    [str(x) for x in (payload.get("field_tags") or [])],
+                    [str(x) for x in (payload.get("grade_bands") or ["9-12"])],
+                    [str(x) for x in (payload.get("country_tags") or ["International"])],
+                    str(payload.get("notes") or ""),
+                ),
+            )
+            return cur.fetchone()
+
+
+@router.delete("/curated-resources/{resource_id}")
+def delete_curated_resource(
+    resource_id: str,
+    _admin: Annotated[PbUser, Depends(require_admin)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, str]:
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM pb_curated_resources WHERE id = %s", (resource_id,))
+    return {"status": "deleted"}

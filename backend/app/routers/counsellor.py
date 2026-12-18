@@ -3,6 +3,7 @@ from typing import Annotated, Any
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 
 from app.db import get_db
 from app.schemas import (
@@ -388,3 +389,89 @@ def list_upcoming_deadlines(
 
     deadlines.sort(key=lambda d: d.due_date)
     return deadlines
+
+
+class SectionEditRequest(BaseModel):
+    payload: dict[str, Any] | None = None
+    hidden: bool | None = None
+
+
+@router.patch("/students/{student_id}/reports/{report_id}/sections/{section_id}")
+def edit_report_section_for_student(
+    student_id: str,
+    report_id: str,
+    section_id: str,
+    body: SectionEditRequest,
+    counsellor: Annotated[PbUser, Depends(require_approved_counsellor)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    """Allow an assigned counsellor to edit or hide a report section; flags edited_by_counsellor=true."""
+    _ensure_assigned_consented_student(conn, counsellor.id, student_id)
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id::text, sections FROM pb_reports WHERE id = %s AND student_id = %s",
+                (report_id, student_id),
+            )
+            rep = cur.fetchone()
+            if not rep:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+
+            sections_json = dict(rep.get("sections") or {})
+            v2_map = dict(sections_json.get("sections_v2") or {})
+            sec_entry = dict(v2_map.get(section_id) or {"section_id": section_id, "section_class": "P", "status": "completed", "payload": {}})
+
+            if body.payload is not None:
+                sec_entry["payload"] = body.payload
+            if body.hidden is not None:
+                sec_entry["hidden"] = body.hidden
+            sec_entry["edited_by_counsellor"] = True
+            v2_map[section_id] = sec_entry
+            sections_json["sections_v2"] = v2_map
+
+            cur.execute(
+                "UPDATE pb_reports SET sections = %s::jsonb WHERE id = %s",
+                (psycopg.types.json.Jsonb(sections_json), report_id),
+            )
+            cur.execute(
+                """
+                INSERT INTO pb_report_sections (
+                    report_id, section_id, section_class, status, payload, edited_by_counsellor, hidden
+                )
+                VALUES (%s, %s, %s, 'completed', %s::jsonb, true, %s)
+                ON CONFLICT (report_id, section_id) DO UPDATE SET
+                    payload = COALESCE(%s::jsonb, pb_report_sections.payload),
+                    hidden = COALESCE(%s, pb_report_sections.hidden),
+                    edited_by_counsellor = true,
+                    updated_at = now()
+                """,
+                (
+                    report_id,
+                    section_id,
+                    str(sec_entry.get("section_class") or "P"),
+                    psycopg.types.json.Jsonb(sec_entry.get("payload") or {}),
+                    bool(sec_entry.get("hidden", False)),
+                    psycopg.types.json.Jsonb(body.payload) if body.payload is not None else None,
+                    body.hidden,
+                ),
+            )
+    return {"status": "ok", "section_id": section_id, "edited_by_counsellor": True}
+
+
+class NgoToggleRequest(BaseModel):
+    enabled: bool
+
+
+@router.patch("/settings/ngo-certificate")
+def toggle_ngo_certificate(
+    body: NgoToggleRequest,
+    counsellor: Annotated[PbUser, Depends(require_approved_counsellor)],
+    conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
+) -> dict[str, Any]:
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE pb_users SET ngo_certificate_enabled = %s WHERE id = %s",
+                (body.enabled, counsellor.id),
+            )
+    return {"ngo_certificate_enabled": body.enabled}
