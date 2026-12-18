@@ -809,3 +809,220 @@ def test_slow_researcher_loop_stops_making_calls_after_timeout(
     finally:
         monkeypatch.setenv("FULL_REPORT_TIMEOUT_SECONDS", "300")
         get_settings.cache_clear()
+
+
+def test_firecrawl_410_fails_job_with_no_report_and_not_counted_against_quota(
+    db_conn, client: TestClient, monkeypatch, caplog
+):
+    from app.config import get_settings
+    from app.llm.researcher import get_daily_search_count
+
+    s_id = _uid()
+    create_auth_user(db_conn, s_id, "fc410@example.com")
+    headers = {"Authorization": f"Bearer {make_jwt(s_id, 'fc410@example.com')}"}
+    client.post("/api/auth/bootstrap", json={"role": "student", "name": "FC410"}, headers=headers)
+    client.put(f"/api/students/{s_id}/profile", json=_sample_profile(), headers=headers)
+
+    monkeypatch.setattr(
+        "app.llm.profiler.call_gemini_json",
+        lambda **kw: {
+            "structured_profile": {"academic_stage": "10"},
+            "needs_follow_up": False,
+            "follow_up_questions": [],
+        },
+    )
+    monkeypatch.setattr(
+        "app.llm.planner.call_gemini_json",
+        lambda **kw: {"queries": [{"category": "competitions", "query": "CS olympiad India"}]},
+    )
+    monkeypatch.setattr(
+        "app.llm.researcher.socket.getaddrinfo",
+        lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self.content = json.dumps(payload).encode("utf-8")
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, headers=None, json=None, timeout=None, follow_redirects=None):
+        if "tavily.com" in url:
+            return FakeResp(
+                200,
+                {"results": [{"url": "https://official.example.org/comp", "title": "Comp", "content": "..."}]},
+            )
+        return FakeResp(
+            410,
+            {"success": False, "code": "ENDPOINT_REMOVED", "error": "/v1/scrape is deprecated"},
+        )
+
+    monkeypatch.setattr("app.llm.researcher.httpx.post", fake_post)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc-test")
+    get_settings.cache_clear()
+    try:
+        with caplog.at_level("ERROR", logger="pb.researcher"):
+            res = client.post(f"/api/students/{s_id}/reports/generate?mode=full", headers=headers)
+
+        assert res.status_code == 200
+        assert "Report generation failed. Please retry." in res.text
+        assert any("status=410" in r.message and "ENDPOINT_REMOVED" in r.message for r in caplog.records)
+
+        # Only the 200 Tavily call counted; 410 Firecrawl call was NOT counted
+        assert get_daily_search_count() == 1
+
+        with db_conn.cursor() as cur:
+            cur.execute("SELECT * FROM pb_reports WHERE student_id = %s", (s_id,))
+            assert cur.fetchall() == []
+            cur.execute("SELECT status::text FROM pb_report_jobs WHERE student_id = %s", (s_id,))
+            assert cur.fetchone()["status"] == "failed"
+    finally:
+        monkeypatch.setenv("TAVILY_API_KEY", "")
+        monkeypatch.setenv("FIRECRAWL_API_KEY", "")
+        get_settings.cache_clear()
+
+
+def test_firecrawl_v2_success_response_shape_parsed_correctly(monkeypatch):
+    from app.config import Settings
+    from app.llm.researcher import firecrawl_scrape
+
+    monkeypatch.setattr(
+        "app.llm.researcher.socket.getaddrinfo",
+        lambda host, port: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
+
+    seen_calls: list[tuple[str, dict]] = []
+
+    class FakeV2Resp:
+        status_code = 200
+        content = b'{"success": true}'
+
+        def json(self):
+            return {
+                "success": True,
+                "data": {
+                    "markdown": "# Official CS Olympiad\nOpen to Grade 10 students.",
+                    "metadata": {
+                        "title": "Official CS Olympiad",
+                        "sourceURL": "https://official.example.org/comp",
+                        "statusCode": 200,
+                    },
+                },
+            }
+
+    def fake_post(url, headers=None, json=None, timeout=None, follow_redirects=None):
+        seen_calls.append((url, json))
+        return FakeV2Resp()
+
+    monkeypatch.setattr("app.llm.researcher.httpx.post", fake_post)
+    ok, md = firecrawl_scrape(
+        "https://official.example.org/comp",
+        Settings(firecrawl_api_key="fc-test"),
+    )
+
+    assert ok is True
+    assert "Official CS Olympiad" in md
+    assert len(seen_calls) == 1
+    assert seen_calls[0][0] == "https://api.firecrawl.dev/v2/scrape"
+    assert seen_calls[0][1]["onlyMainContent"] is True
+    assert seen_calls[0][1]["formats"] == ["markdown"]
+
+
+def test_pii_never_sent_to_openai_provider_payload(db_conn, client: TestClient, monkeypatch):
+    from app.config import get_settings
+
+    s_id = _uid()
+    create_auth_user(db_conn, s_id, "aarav.openai@example.com")
+    headers = {"Authorization": f"Bearer {make_jwt(s_id, 'aarav.openai@example.com')}"}
+
+    client.post(
+        "/api/auth/bootstrap",
+        json={
+            "role": "student",
+            "name": "Aarav Sharma",
+            "is_minor": True,
+            "guardian_name": "Meera Sharma",
+            "guardian_email": "meera.openai@example.com",
+        },
+        headers=headers,
+    )
+    with db_conn.transaction():
+        with db_conn.cursor() as cur:
+            cur.execute("UPDATE pb_users SET consent_status = 'verified' WHERE id = %s", (s_id,))
+
+    client.put(
+        f"/api/students/{s_id}/profile",
+        json={
+            "class_name": "Grade 11",
+            "board": "CBSE",
+            "marks": {"Math": "95 at Delhi Public School"},
+            "hobbies": ["Robotics with Aarav Sharma"],
+            "achievements": ["Delhi Public School Science Fair, contact aarav.openai@example.com"],
+            "goals": {
+                "primary_goal": "Aarav Sharma supported by Meera Sharma (meera.openai@example.com)",
+                "target_major": "Computer Science",
+            },
+            "countries": ["India"],
+            "budget": "Under $20k",
+            "onboarding_step": 6,
+            "is_complete": True,
+        },
+        headers=headers,
+    )
+
+    captured_openai_bodies: list[dict] = []
+
+    class FakeOpenAIResp:
+        def __init__(self, content_obj: dict):
+            self._content = json.dumps(content_obj)
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": self._content}}]}
+
+    def fake_openai_post(url, headers=None, json=None, timeout=None):
+        assert url == "https://api.openai.com/v1/chat/completions"
+        captured_openai_bodies.append(json)
+        return FakeOpenAIResp(
+            {
+                "structured_profile": {"academic_stage": "Grade 11", "board": "CBSE"},
+                "needs_follow_up": False,
+                "follow_up_questions": [],
+            }
+        )
+
+    monkeypatch.setattr("app.llm.gemini_client.httpx.post", fake_openai_post)
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-openai")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
+    get_settings.cache_clear()
+    try:
+        res = client.post(
+            f"/api/students/{s_id}/profiler",
+            json={
+                "follow_up_answers": {
+                    "q1": "Aarav Sharma at Delhi Public School, guardian Meera Sharma (meera.openai@example.com)"
+                }
+            },
+            headers=headers,
+        )
+        assert res.status_code == 200
+        assert len(captured_openai_bodies) == 1
+        assert captured_openai_bodies[0]["model"] == "gpt-4o-mini"
+        serialized = json.dumps(captured_openai_bodies[0]["messages"]).lower()
+        assert "aarav" not in serialized
+        assert "sharma" not in serialized
+        assert "aarav.openai@example.com" not in serialized
+        assert "delhi public school" not in serialized
+        assert "meera" not in serialized
+        assert "meera.openai@example.com" not in serialized
+    finally:
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+        monkeypatch.setenv("OPENAI_API_KEY", "")
+        get_settings.cache_clear()

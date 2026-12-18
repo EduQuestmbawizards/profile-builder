@@ -16,6 +16,7 @@ from app.llm.planner import PlannedQuery, ResearchCategory
 logger = logging.getLogger("pb.researcher")
 
 _MAX_RESPONSE_BYTES = 1_000_000
+_FATAL_FIRECRAWL_STATUSES = frozenset({401, 402, 403, 410, 429})
 _quota_lock = threading.Lock()
 _daily_search_counts: dict[str, int] = {}
 
@@ -26,13 +27,24 @@ def reset_daily_search_quota() -> None:
         _daily_search_counts.clear()
 
 
-def _consume_search_quota(settings: Settings) -> None:
+def get_daily_search_count() -> int:
+    """Return today's recorded successful external search/scrape calls."""
     today_key = date.today().isoformat()
     with _quota_lock:
-        used = _daily_search_counts.get(today_key, 0)
-        if used >= settings.daily_search_call_limit:
+        return _daily_search_counts.get(today_key, 0)
+
+
+def _check_search_quota(settings: Settings) -> None:
+    today_key = date.today().isoformat()
+    with _quota_lock:
+        if _daily_search_counts.get(today_key, 0) >= settings.daily_search_call_limit:
             raise LLMError("Daily research call limit reached")
-        _daily_search_counts[today_key] = used + 1
+
+
+def _record_search_call() -> None:
+    today_key = date.today().isoformat()
+    with _quota_lock:
+        _daily_search_counts[today_key] = _daily_search_counts.get(today_key, 0) + 1
 
 
 def is_safe_public_url(url: str) -> bool:
@@ -124,7 +136,7 @@ def tavily_search(query: str, settings: Settings) -> list[dict[str, str]]:
     if not settings.tavily_api_key:
         raise LLMError("TAVILY_API_KEY is not configured")
 
-    _consume_search_quota(settings)
+    _check_search_quota(settings)
     res = httpx.post(
         "https://api.tavily.com/search",
         json={
@@ -136,7 +148,11 @@ def tavily_search(query: str, settings: Settings) -> list[dict[str, str]]:
         timeout=float(settings.search_timeout_seconds),
         follow_redirects=False,
     )
-    res.raise_for_status()
+    if res.status_code >= 400:
+        logger.warning("Tavily search returned HTTP %s", res.status_code)
+        res.raise_for_status()
+    _record_search_call()
+
     data = res.json()
     results: list[dict[str, str]] = []
     for item in data.get("results", []):
@@ -154,40 +170,73 @@ def tavily_search(query: str, settings: Settings) -> list[dict[str, str]]:
 
 def firecrawl_scrape(url: str, settings: Settings) -> tuple[bool, str]:
     """
-    Read an official page via Firecrawl API after validating the target URL against SSRF.
-    Returns (is_reachable, markdown_content). Returns (False, "") on dead links or errors.
+    Read an official page via Firecrawl v2 API after validating the target URL against SSRF.
+    Raises LLMError on fatal API errors (401, 402, 403, 410, 429).
+    Returns (is_reachable, markdown_content). Does not count 4xx/5xx against daily quota.
     """
     if not settings.firecrawl_api_key:
         raise LLMError("FIRECRAWL_API_KEY is not configured")
     if not is_safe_public_url(url):
-        logger.warning("Blocked unsafe or non-public URL: %s", url)
+        host = urlparse(url).netloc
+        logger.warning("Blocked unsafe or non-public URL host=%s", host)
         return False, ""
 
-    _consume_search_quota(settings)
+    _check_search_quota(settings)
     try:
         res = httpx.post(
-            "https://api.firecrawl.dev/v1/scrape",
+            "https://api.firecrawl.dev/v2/scrape",
             headers={
                 "Authorization": f"Bearer {settings.firecrawl_api_key}",
                 "Content-Type": "application/json",
             },
-            json={"url": url, "formats": ["markdown"]},
+            json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
             timeout=float(settings.search_timeout_seconds),
             follow_redirects=False,
         )
-        if res.status_code >= 400 or len(res.content) > _MAX_RESPONSE_BYTES:
-            return False, ""
-        payload = res.json()
-        if not payload.get("success", True):
-            return False, ""
-        data = payload.get("data") or {}
-        markdown = str(data.get("markdown") or data.get("content") or "").strip()
-        if not markdown:
-            return False, ""
-        return True, markdown[:12000]
     except Exception:
-        logger.warning("Firecrawl scrape failed for %s", url)
+        host = urlparse(url).netloc
+        logger.warning("Firecrawl request error for host=%s", host)
         return False, ""
+
+    if res.status_code >= 400:
+        err_code = ""
+        try:
+            err_code = str(res.json().get("code") or "")
+        except Exception:
+            pass
+        if res.status_code in _FATAL_FIRECRAWL_STATUSES:
+            logger.error(
+                "Firecrawl fatal error status=%s code=%s",
+                res.status_code,
+                err_code or "unknown",
+            )
+            raise LLMError(f"Firecrawl API error status={res.status_code}")
+        logger.warning(
+            "Firecrawl non-fatal error status=%s code=%s host=%s",
+            res.status_code,
+            err_code or "unknown",
+            urlparse(url).netloc,
+        )
+        return False, ""
+
+    _record_search_call()
+    if len(res.content) > _MAX_RESPONSE_BYTES:
+        return False, ""
+
+    try:
+        payload = res.json()
+    except Exception:
+        return False, ""
+
+    if not payload.get("success", True):
+        return False, ""
+    data = payload.get("data") or {}
+    if not isinstance(data, dict):
+        return False, ""
+    markdown = str(data.get("markdown") or "").strip()
+    if not markdown:
+        return False, ""
+    return True, markdown[:12000]
 
 
 def _check_deadline(deadline_monotonic: float | None) -> None:
@@ -201,18 +250,22 @@ def run_researcher(
     settings: Settings,
     deadline_monotonic: float | None = None,
 ) -> list[CandidateOpportunity]:
-    """Execute Tavily search + Firecrawl page reading and extract candidate opportunities."""
+    """Execute Tavily search + Firecrawl v2 page reading and extract candidate opportunities."""
     candidates: list[CandidateOpportunity] = []
     seen_urls: set[str] = set()
+    tavily_hits = 0
+    pages_attempted = 0
+    pages_fetched_ok = 0
 
     for pq in queries:
         _check_deadline(deadline_monotonic)
         try:
             hits = tavily_search(pq.query, settings)
+            tavily_hits += len(hits)
         except LLMError:
             raise
         except Exception as exc:
-            logger.warning("Tavily search failed for query '%s': %s", pq.query, exc)
+            logger.warning("Tavily search failed for category=%s: %s", pq.category, exc)
             continue
 
         for hit in hits[:2]:
@@ -221,10 +274,12 @@ def run_researcher(
             if url in seen_urls:
                 continue
             seen_urls.add(url)
+            pages_attempted += 1
 
             is_reachable, page_content = firecrawl_scrape(url, settings)
             if not is_reachable or not page_content:
                 continue
+            pages_fetched_ok += 1
 
             _check_deadline(deadline_monotonic)
             try:
@@ -238,7 +293,7 @@ def run_researcher(
                     settings=settings,
                 )
             except Exception as exc:
-                logger.warning("Extraction failed for %s: %s", url, exc)
+                logger.warning("Extraction failed for host=%s: %s", urlparse(url).netloc, exc)
                 continue
 
             for item in extracted.get("items", []):
@@ -270,5 +325,17 @@ def run_researcher(
                         page_content=page_content,
                     )
                 )
+
+    logger.info(
+        "Funnel researcher: queries=%d tavily_hits=%d pages_attempted=%d pages_fetched_ok=%d candidates_extracted=%d",
+        len(queries),
+        tavily_hits,
+        pages_attempted,
+        pages_fetched_ok,
+        len(candidates),
+    )
+
+    if queries and pages_attempted > 0 and pages_fetched_ok == 0:
+        raise LLMError("All page fetches failed")
 
     return candidates

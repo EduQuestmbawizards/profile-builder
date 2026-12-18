@@ -1,11 +1,15 @@
+import logging
 import re
 from datetime import date, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
 from app.llm.planner import ResearchCategory
 from app.llm.researcher import CandidateOpportunity
+
+logger = logging.getLogger("pb.verifier")
 
 _ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _GRADE_RE = re.compile(r"\b(\d{1,2})\b")
@@ -121,18 +125,42 @@ def verify_candidates(
     """
     today_date = today or date.today()
     verified: list[VerifiedOpportunity] = []
+    dropped_count = 0
 
     for cand in candidates:
         url = (cand.source_url or "").strip()
+        host = urlparse(url).netloc if url else "none"
+        drop_reason: str | None = None
+
         if not url.startswith(("http://", "https://")):
-            continue
-        if not cand.is_reachable:
-            continue
-        if not _page_supports_candidate(cand):
-            continue
-        if _is_deadline_expired(cand.deadline, today_date):
-            continue
-        if not _is_student_eligible(cand, student_profile):
+            drop_reason = "missing_source"
+        elif not cand.is_reachable:
+            drop_reason = "dead_link"
+        elif not cand.page_content or not cand.supporting_quote:
+            drop_reason = "quote_not_found"
+        elif not _contains_exact_normalized(cand.page_content, cand.supporting_quote):
+            drop_reason = "quote_not_found"
+        else:
+            for val in (cand.deadline, cand.fee, cand.eligibility_summary):
+                cleaned = (val or "").strip()
+                if cleaned and cleaned.lower() != "not announced / not found":
+                    if not _contains_exact_normalized(cand.supporting_quote, cleaned):
+                        drop_reason = "deadline_fee_or_eligibility_not_in_quote"
+                        break
+            if drop_reason is None:
+                if _is_deadline_expired(cand.deadline, today_date):
+                    drop_reason = "expired"
+                elif not _is_student_eligible(cand, student_profile):
+                    drop_reason = "ineligible"
+
+        if drop_reason is not None:
+            dropped_count += 1
+            logger.info(
+                "Funnel verifier dropped: category=%s host=%s reason=%s",
+                cand.category,
+                host,
+                drop_reason,
+            )
             continue
 
         deadline_val = (cand.deadline or "").strip() or "Not announced / not found"
@@ -152,4 +180,10 @@ def verify_candidates(
             )
         )
 
+    logger.info(
+        "Funnel verifier: input=%d kept=%d dropped=%d",
+        len(candidates),
+        len(verified),
+        dropped_count,
+    )
     return verified

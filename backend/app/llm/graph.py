@@ -1,9 +1,12 @@
+import logging
 import time
 from datetime import date
 from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger("pb.graph")
 
 from app.config import Settings
 from app.llm.gemini_client import LLMError, call_gemini_json
@@ -108,6 +111,7 @@ def run_phase3_langgraph(
             pii_names=state.get("pii_names"),
             pii_emails=state.get("pii_emails"),
         )
+        logger.info("Funnel planner: queries=%d", len(planned.queries))
         return {"planned_queries": planned.queries}
 
     def researcher_node(state: _PipelineState) -> dict[str, Any]:
