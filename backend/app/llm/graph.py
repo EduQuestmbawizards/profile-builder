@@ -93,6 +93,7 @@ def run_phase3_langgraph(
     on_step: Callable[[str], None] | None = None,
     today: date | None = None,
     deadline_monotonic: float | None = None,
+    section_only: str | None = None,
 ) -> FullReportSections:
     """Run Planner -> Researcher -> Verifier -> Writer in LangGraph."""
 
@@ -112,8 +113,17 @@ def run_phase3_langgraph(
             pii_names=state.get("pii_names"),
             pii_emails=state.get("pii_emails"),
         )
-        logger.info("Funnel planner: queries=%d elapsed_s=%.2f", len(planned.queries), time.monotonic() - t0)
-        return {"planned_queries": planned.queries}
+        queries = planned.queries
+        if section_only in (
+            "competitions",
+            "internships",
+            "summer_programs",
+            "projects_and_research",
+            "colleges",
+        ):
+            queries = [q for q in queries if q.category == section_only]
+        logger.info("Funnel planner: queries=%d elapsed_s=%.2f", len(queries), time.monotonic() - t0)
+        return {"planned_queries": queries}
 
     def researcher_node(state: _PipelineState) -> dict[str, Any]:
         _check_deadline()

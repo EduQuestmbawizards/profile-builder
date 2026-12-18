@@ -14,6 +14,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from app.config import Settings
+from app.llm.dev_recorder import get_run_budget, record_or_replay, use_run_budget
 from app.llm.gemini_client import LLMError, call_gemini_json
 from app.llm.planner import PlannedQuery, ResearchCategory
 
@@ -317,46 +318,55 @@ def tavily_search(
     deadline_monotonic: float | None = None,
 ) -> list[dict[str, str]]:
     """Search the web using Tavily API and return [{url, title, content}]."""
-    if not settings.tavily_api_key:
-        raise LLMError("TAVILY_API_KEY is not configured")
 
-    timeout_val = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
-    _reserve_search_quota(settings)
-    try:
-        res = httpx.post(
-            "https://api.tavily.com/search",
-            json={
-                "api_key": settings.tavily_api_key,
-                "query": query,
-                "max_results": 5,
-                "search_depth": "basic",
-            },
-            timeout=timeout_val,
-            follow_redirects=False,
-        )
-        if res.status_code >= 400:
-            _release_search_quota()
-            logger.warning("Tavily search returned HTTP %s", res.status_code)
-            res.raise_for_status()
-    except Exception:
-        # Release only if not already released on >=400
-        if "res" not in locals() or getattr(res, "status_code", 0) < 400:
-            _release_search_quota()
-        raise
+    def _live() -> list[dict[str, str]]:
+        if not settings.tavily_api_key:
+            raise LLMError("TAVILY_API_KEY is not configured")
 
-    data = res.json()
-    results: list[dict[str, str]] = []
-    for item in data.get("results", []):
-        url = str(item.get("url") or "").strip()
-        if url:
-            results.append(
-                {
-                    "url": url,
-                    "title": str(item.get("title") or "").strip(),
-                    "content": str(item.get("content") or "").strip(),
-                }
+        timeout_val = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
+        _reserve_search_quota(settings)
+        try:
+            res = httpx.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": settings.tavily_api_key,
+                    "query": query,
+                    "max_results": 5,
+                    "search_depth": "basic",
+                },
+                timeout=timeout_val,
+                follow_redirects=False,
             )
-    return results
+            if res.status_code >= 400:
+                _release_search_quota()
+                logger.warning("Tavily search returned HTTP %s", res.status_code)
+                res.raise_for_status()
+        except Exception:
+            if "res" not in locals() or getattr(res, "status_code", 0) < 400:
+                _release_search_quota()
+            raise
+
+        data = res.json()
+        results: list[dict[str, str]] = []
+        for item in data.get("results", []):
+            url = str(item.get("url") or "").strip()
+            if url:
+                results.append(
+                    {
+                        "url": url,
+                        "title": str(item.get("title") or "").strip(),
+                        "content": str(item.get("content") or "").strip(),
+                    }
+                )
+        return results
+
+    return record_or_replay(
+        kind="tavily",
+        request_spec={"query": query, "max_results": 5, "search_depth": "basic"},
+        settings=settings,
+        live_fn=_live,
+        on_missing_error=LLMError,
+    )
 
 
 def _scrape_with_host_status(
@@ -369,89 +379,99 @@ def _scrape_with_host_status(
     Internal Firecrawl v2 scraper returning (is_reachable, markdown, transient_host_failure).
     transient_host_failure is True ONLY on timeout, network/SSL error, or 5xx (never on 404/content).
     """
-    if not settings.firecrawl_api_key:
-        raise LLMError("FIRECRAWL_API_KEY is not configured")
-
     host = urlparse(url).netloc.lower()
     if not is_safe_public_url(url):
         logger.warning("Blocked unsafe or non-public URL host=%s", host)
         return False, "", False
 
-    res = None
-    for attempt in range(3):
-        timeout_val = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
-        _reserve_search_quota(settings)
-        try:
-            res = httpx.post(
-                "https://api.firecrawl.dev/v2/scrape",
-                headers={
-                    "Authorization": f"Bearer {settings.firecrawl_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
-                timeout=timeout_val,
-                follow_redirects=False,
-            )
-        except Exception:
+    def _live() -> list[Any]:
+        if not settings.firecrawl_api_key:
+            raise LLMError("FIRECRAWL_API_KEY is not configured")
+
+        res = None
+        for attempt in range(3):
+            timeout_val = _effective_timeout(float(settings.per_page_timeout_seconds), deadline_monotonic)
+            _reserve_search_quota(settings)
+            try:
+                res = httpx.post(
+                    "https://api.firecrawl.dev/v2/scrape",
+                    headers={
+                        "Authorization": f"Bearer {settings.firecrawl_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
+                    timeout=timeout_val,
+                    follow_redirects=False,
+                )
+            except Exception:
+                _release_search_quota()
+                logger.warning("Firecrawl request error for host=%s", host)
+                return [False, "", True]
+
+            if res.status_code == 429 and attempt < 2:
+                delay = 2.0 * (2**attempt)
+                if deadline_monotonic is not None:
+                    remaining = deadline_monotonic - time.monotonic()
+                    if remaining <= 1.0:
+                        break
+                    delay = min(delay, max(0.0, remaining - 0.5))
+                _release_search_quota()
+                logger.warning("Firecrawl rate-limited (429) for host=%s; retrying in %.1fs", host, delay)
+                time.sleep(delay)
+                _check_deadline(deadline_monotonic)
+                continue
+            break
+
+        assert res is not None
+
+        if res.status_code >= 400:
             _release_search_quota()
-            logger.warning("Firecrawl request error for host=%s", host)
-            return False, "", True
-
-        if res.status_code == 429 and attempt < 2:
-            delay = 2.0 * (2**attempt)
-            if deadline_monotonic is not None:
-                remaining = deadline_monotonic - time.monotonic()
-                if remaining <= 1.0:
-                    break
-                delay = min(delay, max(0.0, remaining - 0.5))
-            _release_search_quota()
-            logger.warning("Firecrawl rate-limited (429) for host=%s; retrying in %.1fs", host, delay)
-            time.sleep(delay)
-            _check_deadline(deadline_monotonic)
-            continue
-        break
-
-    assert res is not None
-
-    if res.status_code >= 400:
-        _release_search_quota()
-        err_code = ""
-        try:
-            err_code = str(res.json().get("code") or "")
-        except Exception:
-            pass
-        if res.status_code in _FATAL_FIRECRAWL_STATUSES:
-            logger.error(
-                "Firecrawl fatal error status=%s code=%s",
+            err_code = ""
+            try:
+                err_code = str(res.json().get("code") or "")
+            except Exception:
+                pass
+            if res.status_code in _FATAL_FIRECRAWL_STATUSES:
+                logger.error(
+                    "Firecrawl fatal error status=%s code=%s",
+                    res.status_code,
+                    err_code or "unknown",
+                )
+                raise LLMError(f"Firecrawl API error status={res.status_code}")
+            logger.warning(
+                "Firecrawl non-fatal error status=%s code=%s host=%s",
                 res.status_code,
                 err_code or "unknown",
+                host,
             )
-            raise LLMError(f"Firecrawl API error status={res.status_code}")
-        logger.warning(
-            "Firecrawl non-fatal error status=%s code=%s host=%s",
-            res.status_code,
-            err_code or "unknown",
-            host,
-        )
-        return False, "", res.status_code >= 500
+            return [False, "", res.status_code >= 500]
 
-    if len(res.content) > _MAX_RESPONSE_BYTES:
-        return False, "", False
+        if len(res.content) > _MAX_RESPONSE_BYTES:
+            return [False, "", False]
 
-    try:
-        payload = res.json()
-    except Exception:
-        return False, "", False
+        try:
+            payload = res.json()
+        except Exception:
+            return [False, "", False]
 
-    if not payload.get("success", True):
-        return False, "", False
-    data = payload.get("data") or {}
-    if not isinstance(data, dict):
-        return False, "", False
-    markdown = str(data.get("markdown") or "").strip()
-    if not markdown:
-        return False, "", False
-    return True, _select_relevant_markdown(markdown, _MAX_PAGE_CHARS), False
+        if not payload.get("success", True):
+            return [False, "", False]
+        data = payload.get("data") or {}
+        if not isinstance(data, dict):
+            return [False, "", False]
+        markdown = str(data.get("markdown") or "").strip()
+        if not markdown:
+            return [False, "", False]
+        return [True, _select_relevant_markdown(markdown, _MAX_PAGE_CHARS), False]
+
+    res_triple = record_or_replay(
+        kind="firecrawl",
+        request_spec={"url": url, "formats": ["markdown"], "onlyMainContent": True},
+        settings=settings,
+        live_fn=_live,
+        on_missing_error=LLMError,
+    )
+    return bool(res_triple[0]), str(res_triple[1]), bool(res_triple[2])
 
 
 def firecrawl_scrape(
@@ -482,6 +502,11 @@ def run_researcher(
         return []
 
     max_workers = max(1, settings.research_max_workers)
+    parent_budget = get_run_budget()
+
+    def _run_tavily_with_budget(q_text: str) -> list[dict[str, str]]:
+        with use_run_budget(parent_budget):
+            return tavily_search(q_text, settings, deadline_monotonic=deadline_monotonic)
 
     # Phase A: Parallel Tavily search
     t0_tavily = time.monotonic()
@@ -493,12 +518,7 @@ def run_researcher(
     executor = ThreadPoolExecutor(max_workers=max_workers)
     try:
         fut_to_pq = {
-            executor.submit(
-                tavily_search,
-                pq.query,
-                settings,
-                deadline_monotonic=deadline_monotonic,
-            ): pq
+            executor.submit(_run_tavily_with_budget, pq.query): pq
             for pq in queries
         }
         for fut in as_completed(fut_to_pq):
@@ -728,7 +748,11 @@ def run_researcher(
             on_step(f"Reading pages 0/{total_pages}")
         page_executor = ThreadPoolExecutor(max_workers=max_workers)
         try:
-            futs = [page_executor.submit(_process_target, pq, url) for pq, url in targets]
+            def _run_target_with_budget(pq: PlannedQuery, url: str):
+                with use_run_budget(parent_budget):
+                    return _process_target(pq, url)
+
+            futs = [page_executor.submit(_run_target_with_budget, pq, url) for pq, url in targets]
             for fut in as_completed(futs):
                 _check_deadline(deadline_monotonic)
                 pages_attempted += 1

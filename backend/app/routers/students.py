@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_pool
+from app.llm.dev_recorder import run_budget_context
 from app.llm.gemini_client import LLMError
 from app.llm.graph import run_phase3_langgraph
 from app.llm.profiler import ProfilerOutput, run_profiler
@@ -393,26 +394,48 @@ def _fail_job(job_id: str, generic_message: str) -> None:
                 )
 
 
+_VALID_SECTION_NAMES = frozenset(
+    {
+        "field_overview",
+        "profile_analysis",
+        "competitions",
+        "internships",
+        "summer_programs",
+        "projects_and_research",
+        "colleges",
+        "roadmap",
+    }
+)
+
+
 @router.post("/{student_id}/reports/generate")
 def generate_basic_report(
     student_id: str,
     user: Annotated[PbUser, Depends(get_current_pb_user)],
     conn: Annotated[psycopg.Connection[Any], Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
-    mode: str = Query(default="full", pattern="^(basic|full)$"),
+    mode: str = Query(default="full", pattern="^(basic|full|section)$"),
+    name: str | None = Query(default=None),
 ):
     """
-    Generate a Phase 2 basic report (Field overview + Profile analysis only) with live SSE progress.
+    Generate a report (mode=basic | full | section) with live SSE progress.
     Enforces single running job per student, stale job cleanup, per-user rate limit,
-    PII sanitization, requires_review, and generic error handling.
+    PII sanitization, requires_review, per-run API caps, and generic error handling.
     """
+    if mode == "section":
+        if not name or name not in _VALID_SECTION_NAMES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid or missing section name for mode=section",
+            )
+
     _authorize_student_access(conn, user, student_id)
     profile, pii = _fetch_profile_and_pii(conn, student_id)
     _validate_profile_data_for_llm(profile)
 
     stale_seconds = (
         settings.full_report_timeout_seconds + 60
-        if mode == "full"
+        if mode in ("full", "section")
         else settings.llm_timeout_seconds + 30
     )
     job_id: str
@@ -481,6 +504,8 @@ def generate_basic_report(
         ) from exc
 
     def event_stream():
+        budget_cm = run_budget_context(settings)
+        budget_cm.__enter__()
         try:
             yield _sse_event({"type": "step", "step": "Sanitizing profile"})
 
@@ -532,7 +557,7 @@ def generate_basic_report(
             def _record_step(step_name: str) -> None:
                 _update_job_step(job_id, step_name)
 
-            if mode == "basic":
+            if mode == "basic" or (mode == "section" and name in ("field_overview", "profile_analysis")):
                 _update_job_step(job_id, "Writing Field overview")
                 yield _sse_event({"type": "step", "step": "Writing Field overview"})
 
@@ -562,6 +587,7 @@ def generate_basic_report(
                     pii_emails=[pii["student_email"], pii["guardian_email"]],
                     on_step=_stream_step,
                     deadline_monotonic=deadline_mono,
+                    section_only=name if mode == "section" else None,
                 )
                 try:
                     while not future.done():
@@ -586,6 +612,20 @@ def generate_basic_report(
 
             _update_job_step(job_id, "Saving report")
             yield _sse_event({"type": "step", "step": "Saving report"})
+
+            sections_dict = sections.model_dump()
+            if mode == "section" and name:
+                with pool.connection() as c:
+                    with c.cursor(row_factory=dict_row) as cur:
+                        cur.execute(
+                            "SELECT sections FROM pb_reports WHERE student_id = %s ORDER BY version DESC LIMIT 1",
+                            (student_id,),
+                        )
+                        latest_row = cur.fetchone()
+                if latest_row and isinstance(latest_row.get("sections"), dict):
+                    merged = dict(latest_row["sections"])
+                    merged[name] = sections_dict.get(name)
+                    sections_dict = merged
 
             with pool.connection() as c:
                 with c.transaction():
@@ -629,7 +669,7 @@ def generate_basic_report(
                             (
                                 student_id,
                                 requires_review,
-                                psycopg.types.json.Jsonb(sections.model_dump()),
+                                psycopg.types.json.Jsonb(sections_dict),
                                 next_version,
                             ),
                         )
@@ -649,6 +689,8 @@ def generate_basic_report(
             generic_msg = "Report generation failed. Please retry."
             _fail_job(job_id, generic_msg)
             yield _sse_event({"type": "error", "message": generic_msg})
+        finally:
+            budget_cm.__exit__(None, None, None)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
