@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_pool
-from app.llm.dev_recorder import run_budget_context
+from app.llm.dev_recorder import get_run_budget, run_budget_context, use_run_budget
 from app.llm.gemini_client import LLMError, call_gemini_json
 from app.llm.graph import run_phase3_langgraph
 from app.llm.memory_cache import research_with_cache
@@ -586,20 +586,67 @@ def generate_basic_report(
                     _update_job_step(job_id, step_name)
                     step_queue.put(step_name)
 
+                # Load partial checkpoint from most recent failed full job (last 24h) so retries resume
+                resume_state: dict[str, Any] = {}
+                if mode == "full":
+                    try:
+                        with pool.connection() as c:
+                            with c.cursor(row_factory=dict_row) as cur:
+                                cur.execute(
+                                    """
+                                    SELECT section_statuses
+                                    FROM pb_report_jobs
+                                    WHERE student_id = %s
+                                      AND status = 'failed'
+                                      AND created_at > now() - interval '24 hours'
+                                    ORDER BY created_at DESC
+                                    LIMIT 1
+                                    """,
+                                    (student_id,),
+                                )
+                                prev_row = cur.fetchone()
+                                if prev_row and isinstance(prev_row.get("section_statuses"), dict):
+                                    resume_state = prev_row["section_statuses"]
+                    except Exception:
+                        resume_state = {}
+
+                def _save_checkpoint(ckpt: dict[str, Any]) -> None:
+                    try:
+                        with pool.connection() as c:
+                            with c.transaction():
+                                with c.cursor() as cur:
+                                    cur.execute(
+                                        """
+                                        UPDATE pb_report_jobs
+                                        SET section_statuses = %s::jsonb, updated_at = now()
+                                        WHERE id = %s AND status = 'running'
+                                        """,
+                                        (psycopg.types.json.Jsonb(ckpt), job_id),
+                                    )
+                    except Exception:
+                        pass
+
+                parent_budget = get_run_budget()
+
+                def _run_pipeline_with_budget():
+                    with use_run_budget(parent_budget):
+                        return run_phase3_langgraph(
+                            sanitized_profile=sanitized,
+                            profiler_output=profiler_out,
+                            settings=settings,
+                            pii_names=[pii["student_name"], pii["guardian_name"]],
+                            pii_emails=[pii["student_email"], pii["guardian_email"]],
+                            on_step=_stream_step,
+                            deadline_monotonic=deadline_mono,
+                            section_only=name if mode == "section" else None,
+                            resume_state=resume_state,
+                            on_checkpoint=_save_checkpoint,
+                        )
+
                 pipeline_timeout = float(settings.full_report_timeout_seconds)
                 deadline_mono = time.monotonic() + pipeline_timeout
                 executor = ThreadPoolExecutor(max_workers=1)
-                future = executor.submit(
-                    run_phase3_langgraph,
-                    sanitized_profile=sanitized,
-                    profiler_output=profiler_out,
-                    settings=settings,
-                    pii_names=[pii["student_name"], pii["guardian_name"]],
-                    pii_emails=[pii["student_email"], pii["guardian_email"]],
-                    on_step=_stream_step,
-                    deadline_monotonic=deadline_mono,
-                    section_only=name if mode == "section" else None,
-                )
+                future = executor.submit(_run_pipeline_with_budget)
                 try:
                     while not future.done():
                         if time.monotonic() > deadline_mono:

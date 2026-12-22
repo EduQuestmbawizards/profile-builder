@@ -134,8 +134,11 @@ def run_phase3_langgraph(
     today: date | None = None,
     deadline_monotonic: float | None = None,
     section_only: str | None = None,
+    resume_state: dict[str, Any] | None = None,
+    on_checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> FullReportSections:
     """Run Planner -> Researcher -> Verifier -> Writer in LangGraph."""
+    checkpoint_data: dict[str, Any] = dict(resume_state or {})
 
     def _check_deadline() -> None:
         if deadline_monotonic is not None and time.monotonic() > deadline_monotonic:
@@ -188,6 +191,19 @@ def run_phase3_langgraph(
             conn_factory = None
             curated_cands = load_curated_candidates(None, target_fields=target_fields)
 
+        initial_dossiers: list[VerifiedDossier] = []
+        for raw_d in checkpoint_data.get("verified_dossiers") or []:
+            if isinstance(raw_d, dict):
+                try:
+                    initial_dossiers.append(VerifiedDossier.model_validate(raw_d))
+                except Exception:
+                    pass
+
+        def _ckpt_dossiers(d_list: list[VerifiedDossier]) -> None:
+            if on_checkpoint:
+                checkpoint_data["verified_dossiers"] = [d.model_dump() for d in d_list]
+                on_checkpoint(checkpoint_data)
+
         dossiers = research_dossiers(
             categories=cats,
             student_context=student_context,
@@ -199,6 +215,8 @@ def run_phase3_langgraph(
             conn_factory=conn_factory,
             today=today,
             curated_candidates=curated_cands,
+            initial_dossiers=initial_dossiers,
+            on_checkpoint=_ckpt_dossiers if on_checkpoint else None,
         )
         verified = [dossier_to_verified_opportunity(d) for d in dossiers]
         logger.info("Dossier research: verified=%d elapsed_s=%.2f", len(verified), time.monotonic() - t0)
@@ -209,11 +227,28 @@ def run_phase3_langgraph(
         if on_step:
             on_step("Writing full report")
         t0 = time.monotonic()
-        basic = run_basic_report_writer(
-            sanitized_payload=state["sanitized_profile"],
-            profiler_output=state["profiler_output"],
-            settings=settings,
-        )
+        saved_basic = checkpoint_data.get("basic")
+        if isinstance(saved_basic, dict) and saved_basic.get("field_overview") and saved_basic.get("profile_analysis"):
+            basic = type(
+                "Basic",
+                (),
+                {
+                    "field_overview": FieldOverviewSection.model_validate(saved_basic["field_overview"]),
+                    "profile_analysis": ProfileAnalysisSection.model_validate(saved_basic["profile_analysis"]),
+                },
+            )()
+        else:
+            basic = run_basic_report_writer(
+                sanitized_payload=state["sanitized_profile"],
+                profiler_output=state["profiler_output"],
+                settings=settings,
+            )
+            if on_checkpoint:
+                checkpoint_data["basic"] = {
+                    "field_overview": basic.field_overview.model_dump(),
+                    "profile_analysis": basic.profile_analysis.model_dump(),
+                }
+                on_checkpoint(checkpoint_data)
         verified = state.get("verified_opportunities", [])
         verified_by_url = {v.source_url: v for v in verified}
 

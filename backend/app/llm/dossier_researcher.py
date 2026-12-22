@@ -421,6 +421,7 @@ def _research_one_grounded(
             json={
                 "model": settings.openai_model,
                 "tools": [{"type": "web_search"}],
+                "tool_choice": "auto",
                 "include": ["web_search_call.action.sources"],
                 "input": prompt,
             },
@@ -468,8 +469,19 @@ def _research_one_grounded(
     for u in sorted(cited_urls)[:3]:
         _check_deadline(deadline_monotonic)
         txt = _safe_fetch_text(u, float(settings.per_page_timeout_seconds))
+        if not txt and (settings.firecrawl_api_key or "").strip() and is_safe_public_url(u):
+            try:
+                ok, md = firecrawl_scrape(u, settings, deadline_monotonic=deadline_monotonic)
+                if ok and md:
+                    txt = md
+            except Exception:
+                pass
         if txt:
             fetched_pages[u] = txt
+
+    if not cited_urls:
+        logger.warning("Grounded search returned 0 cited URLs for %s/%s", category, name)
+        return None
 
     return verify_dossier(
         category=category,
@@ -554,11 +566,13 @@ def research_dossiers(
     conn_factory: Callable[[], Any] | None = None,
     today: date | None = None,
     curated_candidates: dict[str, list[str]] | None = None,
+    initial_dossiers: list[VerifiedDossier] | None = None,
+    on_checkpoint: Callable[[list[VerifiedDossier]], None] | None = None,
 ) -> list[VerifiedDossier]:
     """
     Unified dossier research interface supporting RESEARCH_APPROACH=grounded|tavily (default tavily).
     Checks memory_cache (pb_opportunities & pb_facts) when conn_factory and OPENAI_EMBEDDING_MODEL are set.
-    For each category: suggests 5-8 names only, then researches up to max_research_per_section.
+    Supports resuming from `initial_dossiers` and incremental `on_checkpoint` saves.
     """
     approach = (settings.research_approach or "tavily").strip().lower()
     if approach not in ("grounded", "tavily"):
@@ -566,7 +580,9 @@ def research_dossiers(
 
     p_names = pii_names or []
     p_emails = pii_emails or []
-    results: list[VerifiedDossier] = []
+    results: list[VerifiedDossier] = list(initial_dossiers or [])
+    already_done_cats = {d.category for d in results}
+    already_done_keys = {(d.category, d.name.strip().lower()) for d in results}
     parent_budget = get_run_budget()
     max_per_section = max(1, int(getattr(settings, "max_research_per_section", _MAX_DOSSIERS_PER_SECTION)))
 
@@ -583,10 +599,15 @@ def research_dossiers(
 
     tasks: list[tuple[ResearchCategory, str]] = []
     seen_task_keys: set[tuple[str, str]] = set()
-    if len(categories) > 1:
+    pending_cats = [c for c in categories if c not in already_done_cats]
+    if not pending_cats:
+        logger.info("All %d categories already checkpointed (%d dossiers); skipping research", len(categories), len(results))
+        return results
+
+    if len(pending_cats) > 1:
         if on_step:
             on_step("Planning candidates across report sections")
-        with ThreadPoolExecutor(max_workers=min(len(categories), 6)) as plan_exec:
+        with ThreadPoolExecutor(max_workers=min(len(pending_cats), 6)) as plan_exec:
             plan_futs = {
                 plan_exec.submit(
                     suggest_candidate_names,
@@ -594,24 +615,24 @@ def research_dossiers(
                     student_context=student_context,
                     settings=settings,
                 ): cat
-                for cat in categories
+                for cat in pending_cats
             }
             cat_names: dict[ResearchCategory, list[str]] = {}
             for fut in as_completed(plan_futs):
                 _check_deadline(deadline_monotonic)
                 cat = plan_futs[fut]
                 cat_names[cat] = fut.result()
-        for cat in categories:
+        for cat in pending_cats:
             names = cat_names.get(cat, [])
             if cat == "portfolio_resources" and not is_creative_portfolio:
                 names = [n for n in names if "slideroom" not in n.lower()]
             for nm in names[:max_per_section]:
                 key = (cat, nm.strip().lower())
-                if key not in seen_task_keys:
+                if key not in seen_task_keys and key not in already_done_keys:
                     seen_task_keys.add(key)
                     tasks.append((cat, nm))
     else:
-        for cat in categories:
+        for cat in pending_cats:
             _check_deadline(deadline_monotonic)
             if on_step:
                 on_step(f"Suggesting {cat} candidates")
@@ -620,12 +641,12 @@ def research_dossiers(
                 names = [n for n in names if "slideroom" not in n.lower()]
             for nm in names[:max_per_section]:
                 key = (cat, nm.strip().lower())
-                if key not in seen_task_keys:
+                if key not in seen_task_keys and key not in already_done_keys:
                     seen_task_keys.add(key)
                     tasks.append((cat, nm))
 
     if not tasks:
-        return []
+        return results
 
     country_key = str((student_context.get("countries") or ["India"])[0] if student_context.get("countries") else "India")
     track_key = str((student_context.get("interests") or [""])[0] if student_context.get("interests") else "")
@@ -634,15 +655,33 @@ def research_dossiers(
 
     def _run_live_one(cat: ResearchCategory, nm: str) -> VerifiedDossier | None:
         if approach == "grounded":
-            return _research_one_grounded(
-                category=cat,
-                name=nm,
-                student_context=student_context,
-                settings=settings,
-                pii_names=p_names,
-                pii_emails=p_emails,
-                deadline_monotonic=deadline_monotonic,
-            )
+            try:
+                d = _research_one_grounded(
+                    category=cat,
+                    name=nm,
+                    student_context=student_context,
+                    settings=settings,
+                    pii_names=p_names,
+                    pii_emails=p_emails,
+                    deadline_monotonic=deadline_monotonic,
+                )
+                if d is not None:
+                    return d
+            except LLMError as exc:
+                if not (settings.tavily_api_key or "").strip():
+                    raise
+                logger.warning("Grounded search failed for %s/%s (%s); falling back to Tavily", cat, nm, exc)
+            if (settings.tavily_api_key or "").strip():
+                return _research_one_tavily(
+                    category=cat,
+                    name=nm,
+                    student_context=student_context,
+                    settings=settings,
+                    pii_names=p_names,
+                    pii_emails=p_emails,
+                    deadline_monotonic=deadline_monotonic,
+                )
+            return None
         return _research_one_tavily(
             category=cat,
             name=nm,
@@ -735,6 +774,11 @@ def research_dossiers(
                 dossier = fut.result()
                 if dossier is not None:
                     results.append(dossier)
+                    if on_checkpoint and len(results) % 3 == 0:
+                        try:
+                            on_checkpoint(list(results))
+                        except Exception:
+                            pass
             except LLMError as exc:
                 msg = str(exc)
                 low_msg = msg.lower()
@@ -791,5 +835,11 @@ def research_dossiers(
                         logger.warning("Curated fallback failed: %s", exc)
             finally:
                 fb_exec.shutdown(wait=False, cancel_futures=True)
+
+    if on_checkpoint and results:
+        try:
+            on_checkpoint(list(results))
+        except Exception:
+            pass
 
     return results

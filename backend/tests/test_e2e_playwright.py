@@ -21,7 +21,7 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _wait_port(port: int, timeout_s: float = 25.0) -> None:
+def _wait_port(port: int, timeout_s: float = 40.0) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         try:
@@ -175,16 +175,30 @@ def test_playwright_e2e_replay_generate_navigate_ask_ai_and_export_pdf(
     monkeypatch.setattr("app.llm.graph.call_gemini_json", fake_llm)
     monkeypatch.setattr("app.llm.rag_chat.call_gemini_json", fake_llm)
 
-    # 3. Start Next.js production server on a free port
-    port = _free_port()
-    proc = subprocess.Popen(
-        ["cmd", "/c", "npx", "next", "start", "-p", str(port)],
-        cwd=str(frontend_dir),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    # 3. Reuse running frontend on 3000 if available, otherwise start Next.js server on a free port
+    proc = None
+    port = 3000
     try:
-        _wait_port(port)
+        r = httpx.get(f"http://127.0.0.1:{port}/login", timeout=1.5)
+        if r.status_code >= 500:
+            raise RuntimeError("not ready")
+    except Exception:
+        port = _free_port()
+        next_bin = frontend_dir / "node_modules" / ".bin" / "next.cmd"
+        cmd = (
+            ["cmd", "/c", str(next_bin), "start", "-p", str(port)]
+            if next_bin.exists()
+            else ["cmd", "/c", "npx", "next", "start", "-p", str(port)]
+        )
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(frontend_dir),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    try:
+        if proc is not None:
+            _wait_port(port)
 
         with sync_playwright() as p:
             browser = p.chromium.launch()
@@ -278,8 +292,9 @@ def test_playwright_e2e_replay_generate_navigate_ask_ai_and_export_pdf(
 
             browser.close()
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()

@@ -516,3 +516,31 @@ def test_pdf_v2_renders_real_pdf_over_10_pages_with_toc_and_clickable_links():
     assert page_count > 10, f"Expected >10 PDF pages, got {page_count}"
     assert b"https://example.edu/program-1" in pdf_bytes
 
+
+def test_job_checkpoint_resumes_verified_dossiers_without_re_researching(monkeypatch):
+    from app.llm.dossier_researcher import VerifiedDossier, FieldWithSource, research_dossiers
+
+    saved_d = VerifiedDossier(
+        category="competitions",
+        name="Cached Olympiad",
+        official_url="https://example.org/olympiad",
+        what_it_is=FieldWithSource(value="Economics Olympiad", source_url="https://example.org/olympiad"),
+        verified_on="2026-12-22",
+    )
+    called_cats: list[str] = []
+
+    def fake_suggest(*, category, student_context, settings):
+        called_cats.append(category)
+        return []
+
+    monkeypatch.setattr("app.llm.dossier_researcher.suggest_candidate_names", fake_suggest)
+    res = research_dossiers(
+        categories=["competitions", "internships"],
+        student_context={"class": "11", "countries": ["India"], "interests": ["Economics"]},
+        settings=Settings(research_approach="tavily"),
+        initial_dossiers=[saved_d],
+    )
+    assert "competitions" not in called_cats
+    assert "internships" in called_cats
+    assert len(res) == 1 and res[0].name == "Cached Olympiad"
+

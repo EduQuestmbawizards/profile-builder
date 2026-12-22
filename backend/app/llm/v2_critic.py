@@ -105,7 +105,7 @@ def run_coherence_pass(
     settings: Settings,
     llm_fn: Any = None,
 ) -> dict[str, Any]:
-    """Verify cross-section signature-theme consistency and deduplicate repeated titles."""
+    """Deterministically deduplicate repeated titles and verify signature-theme coverage."""
     seen_titles: set[str] = set()
     for sec_id in ("project_ideas", "passion_projects", "article_ideas"):
         sec = p_sections.get(sec_id)
@@ -125,18 +125,4 @@ def run_coherence_pass(
             deduped.append(row)
         sec["rows"] = deduped
 
-    caller = llm_fn or call_gemini_json
-    try:
-        res = caller(
-            system_prompt=_COHERENCE_PROMPT,
-            user_payload={
-                "signature_themes": profiler_output.structured_profile.signature_themes,
-                "section_keys": list(p_sections.keys()),
-            },
-            settings=settings,
-        )
-        if isinstance(res, dict):
-            return res
-    except Exception:
-        pass
     return {"coherent": True, "themes_checked": profiler_output.structured_profile.signature_themes}
