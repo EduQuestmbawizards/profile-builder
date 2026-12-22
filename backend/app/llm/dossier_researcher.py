@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -32,6 +33,7 @@ logger = logging.getLogger("pb.dossier_researcher")
 _NOT_FOUND = "Not found, check official page"
 _MAX_DOSSIERS_PER_SECTION = 3
 _MAX_FETCH_BYTES = 1_000_000
+_FIRECRAWL_SEM = threading.Semaphore(2)
 
 _MONTH_NAMES = {
     "january": 1, "jan": 1,
@@ -517,15 +519,32 @@ def _research_one_tavily(
     urls = [h["url"] for h in ranked if h.get("url")]
 
     fetched_pages: dict[str, str] = {}
-    for u in urls[:3]:
-        _check_deadline(deadline_monotonic)
-        if not is_safe_public_url(u):
+    snippet_pages: dict[str, str] = {}
+    for h in ranked[:3]:
+        u = str(h.get("url") or "").strip()
+        if not u or not is_safe_public_url(u):
             continue
-        ok, md = firecrawl_scrape(u, settings, deadline_monotonic=deadline_monotonic)
-        if ok and md:
-            fetched_pages[u] = md
+        if h.get("content"):
+            snippet_pages[u] = f"{h.get('title', '')}\n{h.get('content', '')}".strip()
+        _check_deadline(deadline_monotonic)
+        txt = _safe_fetch_text(u, float(settings.per_page_timeout_seconds))
+        if txt:
+            fetched_pages[u] = txt
+            continue
+        if (settings.firecrawl_api_key or "").strip():
+            try:
+                with _FIRECRAWL_SEM:
+                    ok, md = firecrawl_scrape(u, settings, deadline_monotonic=deadline_monotonic)
+                if ok and md:
+                    fetched_pages[u] = md
+            except LLMError as exc:
+                if "429" in str(exc):
+                    logger.warning("Firecrawl 429 for %s; using Tavily snippet fallback", u)
+                else:
+                    raise
 
-    if not fetched_pages:
+    pages_for_extract = fetched_pages if fetched_pages else snippet_pages
+    if not pages_for_extract:
         return None
 
     _check_deadline(deadline_monotonic)
@@ -537,7 +556,7 @@ def _research_one_tavily(
             "student_context": student_context,
             "scraped_pages": [
                 {"url": u, "content": f"<scraped_page_data>\n{txt}\n</scraped_page_data>"}
-                for u, txt in fetched_pages.items()
+                for u, txt in pages_for_extract.items()
             ],
         },
         settings=settings,
@@ -548,7 +567,7 @@ def _research_one_tavily(
         category=category,
         name=name,
         raw=parsed if isinstance(parsed, dict) else {},
-        allowed_urls=set(urls) | set(fetched_pages.keys()),
+        allowed_urls=set(urls) | set(pages_for_extract.keys()),
         fetched_pages=fetched_pages,
         student_context=student_context,
     )

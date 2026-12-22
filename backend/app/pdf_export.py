@@ -26,6 +26,29 @@ def _esc(val: Any) -> str:
     return html.escape(str(val or ""))
 
 
+def _format_any_html(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return _esc(val)
+    if isinstance(val, (int, float, bool)):
+        return _esc(val)
+    if isinstance(val, list):
+        if not val:
+            return ""
+        if all(isinstance(x, (str, int, float, bool)) for x in val):
+            return ", ".join(_esc(x) for x in val)
+        return "<ul>" + "".join(f"<li>{_format_any_html(x)}</li>" for x in val) + "</ul>"
+    if isinstance(val, dict):
+        parts = []
+        for k, v in val.items():
+            if v is None or v == "" or v == []:
+                continue
+            parts.append(f"<strong>{_esc(str(k).replace('_', ' ').title())}:</strong> {_format_any_html(v)}")
+        return " · ".join(parts)
+    return _esc(val)
+
+
 def _safe_link(url: Any, label: str = "Official Link") -> str:
     s = str(url or "").strip()
     if s.startswith("https://"):
@@ -292,10 +315,10 @@ def _build_v2_html(report: dict[str, Any], student_name: str) -> str:
                 if isinstance(v, str) and v.strip():
                     parts.append(f"<p>{_esc(v).replace(chr(10), '<br/>')}</p>")
                 elif isinstance(v, list) and v:
-                    parts.append("<ul>" + "".join(f"<li>{_esc(x)}</li>" for x in v) + "</ul>")
+                    parts.append("<ul>" + "".join(f"<li>{_format_any_html(x)}</li>" for x in v) + "</ul>")
                 elif isinstance(v, dict) and v:
                     sub = "".join(
-                        f"<li><strong>{_esc(sk.replace('_', ' ').title())}:</strong> {_esc(', '.join(sv) if isinstance(sv, list) else sv)}</li>"
+                        f"<li><strong>{_esc(sk.replace('_', ' ').title())}:</strong> {_format_any_html(sv)}</li>"
                         for sk, sv in v.items()
                     )
                     parts.append(f"<div><strong>{_esc(k.replace('_', ' ').title())}</strong><ul>{sub}</ul></div>")

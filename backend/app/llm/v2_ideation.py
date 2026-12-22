@@ -99,7 +99,7 @@ def _run_validated_p_call(
     llm_fn: Any = None,
 ) -> dict[str, Any]:
     caller = llm_fn or call_gemini_json
-    t_override = 120.0 if llm_fn is None else None
+    t_override = 120.0 if (llm_fn is None or llm_fn is call_gemini_json) else None
     kw = {"timeout_override": t_override} if t_override is not None else {}
     raw = caller(system_prompt=prompt, user_payload=user_payload, settings=settings, **kw)
     errors = validate_p_class_payload(raw, student_name=student_name)

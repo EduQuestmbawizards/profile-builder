@@ -29,6 +29,23 @@ interface VerifiedItem {
   budget_fit?: string;
 }
 
+function formatDisplayValue(val: unknown): string {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+    return String(val);
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => formatDisplayValue(item)).filter(Boolean).join("; ");
+  }
+  if (typeof val === "object") {
+    return Object.entries(val as Record<string, unknown>)
+      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${formatDisplayValue(v)}`)
+      .join(" · ");
+  }
+  return String(val);
+}
+
 export function ReportV2Viewer({
   report,
   accessToken,
@@ -369,7 +386,7 @@ export function ReportV2Viewer({
               <div key={k}>
                 <div className="font-semibold text-slate-900 capitalize">{k.replace(/_/g, " ")}</div>
                 <ul className="list-disc pl-5 mt-1 space-y-0.5">
-                  {v.map((item, idx) => <li key={idx}>{typeof item === "string" ? item : JSON.stringify(item)}</li>)}
+                  {v.map((item, idx) => <li key={idx}>{formatDisplayValue(item)}</li>)}
                 </ul>
               </div>
             );
@@ -385,7 +402,7 @@ export function ReportV2Viewer({
                   {Object.entries(v as Record<string, unknown>).map(([sk, sv]) => (
                     <li key={sk}>
                       <strong>{sk.replace(/_/g, " ")}:</strong>{" "}
-                      {Array.isArray(sv) ? sv.join(", ") : String(sv || "")}
+                      {formatDisplayValue(sv)}
                     </li>
                   ))}
                 </ul>
