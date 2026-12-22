@@ -61,7 +61,12 @@ def contains_forbidden_p_class_artifacts(text: str) -> list[str]:
 def validate_p_class_payload(payload: Any, *, student_name: str = "") -> list[str]:
     """Validate that a P-class payload has no URLs, dates, fees, or student name."""
     errors: list[str] = []
-    name_tokens = [t.strip().lower() for t in re.split(r"\s+", student_name or "") if len(t.strip()) >= 3]
+    skip_tokens = {"student", "user", "you", "none"}
+    name_tokens = [
+        t.strip().lower()
+        for t in re.split(r"\s+", student_name or "")
+        if len(t.strip()) >= 3 and t.strip().lower() not in skip_tokens
+    ]
 
     def _walk(val: Any, path: str) -> None:
         if isinstance(val, str):
@@ -102,7 +107,7 @@ def validate_p_class_grounding(items: list[dict[str, Any]]) -> list[str]:
         if not plink or plink.lower() in _GENERIC_LINK_TERMS or len(plink) < 8:
             errors.append(f"items[{idx}]: missing or generic profile_link")
             generic_count += 1
-        elif ";" not in plink and "," not in plink:
+        elif not any(sep in plink.lower() for sep in (";", ",", "|", "+", "/", " and ")):
             # Single-thread only; count toward generic/narrow ratio
             generic_count += 1
         if not why_you or len(why_you) < 10:

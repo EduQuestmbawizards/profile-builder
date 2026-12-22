@@ -99,7 +99,9 @@ def _run_validated_p_call(
     llm_fn: Any = None,
 ) -> dict[str, Any]:
     caller = llm_fn or call_gemini_json
-    raw = caller(system_prompt=prompt, user_payload=user_payload, settings=settings)
+    t_override = 90.0 if llm_fn is None else None
+    kw = {"timeout_override": t_override} if t_override is not None else {}
+    raw = caller(system_prompt=prompt, user_payload=user_payload, settings=settings, **kw)
     errors = validate_p_class_payload(raw, student_name=student_name)
     rows = raw.get("rows") if isinstance(raw, dict) else None
     if isinstance(rows, list) and rows:
@@ -116,7 +118,7 @@ def _run_validated_p_call(
                 "ensure every item has a multi-thread profile_link and specific why_you."
             ),
         }
-        raw = caller(system_prompt=prompt, user_payload=retry_payload, settings=settings)
+        raw = caller(system_prompt=prompt, user_payload=retry_payload, settings=settings, **kw)
     return raw
 
 
@@ -127,14 +129,15 @@ def generate_all_p_sections(
     settings: Settings,
     student_name: str = "",
     llm_fn: Any = None,
+    only_keys: list[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Run all P-class ideation generators in parallel."""
+    """Run all (or selected) P-class ideation generators in parallel."""
     user_payload = {
         "profile": sanitized_profile,
         "structured_profile": profiler_output.structured_profile.model_dump(),
     }
 
-    tasks = [
+    all_tasks = [
         ("focus_a", _FOCUS_A_PROMPT),
         ("focus_b", _FOCUS_B_PROMPT),
         ("focus_c", _FOCUS_C_PROMPT),
@@ -144,9 +147,20 @@ def generate_all_p_sections(
         ("article_ideas", _ARTICLE_IDEAS_PROMPT),
         ("passion_and_strategy", _PASSION_AND_STRATEGY_PROMPT),
     ]
+    key_map = {
+        "academic_strengths_narrative": "narratives",
+        "extracurriculars_leadership": "narratives",
+        "how_to_research_strategy": "passion_and_strategy",
+        "passion_projects": "passion_and_strategy",
+    }
+    if only_keys is not None:
+        wanted = {key_map.get(k, k) for k in only_keys}
+        tasks = [(k, p) for k, p in all_tasks if k in wanted]
+    else:
+        tasks = all_tasks
 
     results: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(len(tasks), 8))) as pool:
         futs = {
             pool.submit(
                 _run_validated_p_call,

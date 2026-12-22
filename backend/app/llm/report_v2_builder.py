@@ -201,6 +201,7 @@ def build_report_v2(
             settings=settings,
             student_name=student_first_name,
             llm_fn=llm_fn,
+            only_keys=failing,
         )
         for k in failing:
             if k in regen:
