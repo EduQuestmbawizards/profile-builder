@@ -583,18 +583,46 @@ def research_dossiers(
 
     tasks: list[tuple[ResearchCategory, str]] = []
     seen_task_keys: set[tuple[str, str]] = set()
-    for cat in categories:
-        _check_deadline(deadline_monotonic)
+    if len(categories) > 1:
         if on_step:
-            on_step(f"Suggesting {cat} candidates")
-        names = suggest_candidate_names(category=cat, student_context=student_context, settings=settings)
-        if cat == "portfolio_resources" and not is_creative_portfolio:
-            names = [n for n in names if "slideroom" not in n.lower()]
-        for nm in names[:max_per_section]:
-            key = (cat, nm.strip().lower())
-            if key not in seen_task_keys:
-                seen_task_keys.add(key)
-                tasks.append((cat, nm))
+            on_step("Planning candidates across report sections")
+        with ThreadPoolExecutor(max_workers=min(len(categories), 6)) as plan_exec:
+            plan_futs = {
+                plan_exec.submit(
+                    suggest_candidate_names,
+                    category=cat,
+                    student_context=student_context,
+                    settings=settings,
+                ): cat
+                for cat in categories
+            }
+            cat_names: dict[ResearchCategory, list[str]] = {}
+            for fut in as_completed(plan_futs):
+                _check_deadline(deadline_monotonic)
+                cat = plan_futs[fut]
+                cat_names[cat] = fut.result()
+        for cat in categories:
+            names = cat_names.get(cat, [])
+            if cat == "portfolio_resources" and not is_creative_portfolio:
+                names = [n for n in names if "slideroom" not in n.lower()]
+            for nm in names[:max_per_section]:
+                key = (cat, nm.strip().lower())
+                if key not in seen_task_keys:
+                    seen_task_keys.add(key)
+                    tasks.append((cat, nm))
+    else:
+        for cat in categories:
+            _check_deadline(deadline_monotonic)
+            if on_step:
+                on_step(f"Suggesting {cat} candidates")
+            names = suggest_candidate_names(category=cat, student_context=student_context, settings=settings)
+            if cat == "portfolio_resources" and not is_creative_portfolio:
+                names = [n for n in names if "slideroom" not in n.lower()]
+            for nm in names[:max_per_section]:
+                key = (cat, nm.strip().lower())
+                if key not in seen_task_keys:
+                    seen_task_keys.add(key)
+                    tasks.append((cat, nm))
 
     if not tasks:
         return []
@@ -675,7 +703,17 @@ def research_dossiers(
 
             return _run_live_one(cat, nm)
 
-    max_workers = max(1, min(settings.research_max_workers, 4))
+    max_workers = max(1, min(settings.research_max_workers, 8))
+    writer_reserve_s = 75.0
+    research_soft_deadline = (
+        deadline_monotonic - writer_reserve_s
+        if deadline_monotonic is not None and (deadline_monotonic - time.monotonic()) > (writer_reserve_s + 20.0)
+        else deadline_monotonic
+    )
+
+    def _within_research_window() -> bool:
+        return research_soft_deadline is None or time.monotonic() < research_soft_deadline
+
     executor = ThreadPoolExecutor(max_workers=max_workers)
     hit_budget_or_rate_limit = False
     try:
@@ -703,6 +741,10 @@ def research_dossiers(
                         raise
                     break
                 logger.warning("Dossier task failed (%s); continuing with remaining", msg)
+            if not _within_research_window() and results:
+                logger.info("Reserving %.0fs for writer; finishing research with %d dossiers", writer_reserve_s, len(results))
+                hit_budget_or_rate_limit = True
+                break
     except Exception:
         executor.shutdown(wait=False, cancel_futures=True)
         raise
@@ -710,8 +752,8 @@ def research_dossiers(
         executor.shutdown(wait=False, cancel_futures=hit_budget_or_rate_limit)
 
     # Empty-section fallback: if any requested category yielded 0 verified items and curated_candidates
-    # has entries for that category, try verifying up to 2 curated candidates before returning empty.
-    if curated_candidates and not hit_budget_or_rate_limit:
+    # has entries for that category, try verifying up to 2 curated candidates in parallel.
+    if curated_candidates and not hit_budget_or_rate_limit and _within_research_window():
         by_cat_counts = Counter(d.category for d in results)
         fallback_tasks: list[tuple[ResearchCategory, str]] = []
         for cat in categories:
@@ -724,15 +766,23 @@ def research_dossiers(
                 if key not in seen_task_keys:
                     seen_task_keys.add(key)
                     fallback_tasks.append((cat, cand_name))
-        for cat, nm in fallback_tasks:
-            _check_deadline(deadline_monotonic)
+        if fallback_tasks:
+            if on_step:
+                on_step(f"Checking {len(fallback_tasks)} curated fallback resources")
+            fb_exec = ThreadPoolExecutor(max_workers=min(max_workers, len(fallback_tasks)))
             try:
-                d = _run_one(cat, nm)
-                if d is not None:
-                    results.append(d)
-            except LLMError:
-                raise
-            except Exception as exc:
-                logger.warning("Curated fallback failed for %s/%s: %s", cat, nm, exc)
+                fb_futs = [fb_exec.submit(_run_one, cat, nm) for cat, nm in fallback_tasks]
+                for fut in as_completed(fb_futs):
+                    _check_deadline(deadline_monotonic)
+                    if not _within_research_window():
+                        break
+                    try:
+                        d = fut.result()
+                        if d is not None:
+                            results.append(d)
+                    except Exception as exc:
+                        logger.warning("Curated fallback failed: %s", exc)
+            finally:
+                fb_exec.shutdown(wait=False, cancel_futures=True)
 
     return results

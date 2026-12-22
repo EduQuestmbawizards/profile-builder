@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     max_firecrawl_calls_per_run: int = 80
     max_llm_calls_per_run: int = 150
     llm_timeout_seconds: int = 45
-    full_report_timeout_seconds: int = 300
+    full_report_timeout_seconds: int = 600
     report_rate_limit_cooldown_seconds: int = 30
     report_rate_limit_hourly_max: int = 5
     ask_ai_rate_limit_window_seconds: int = 60
