@@ -68,7 +68,7 @@ def _call_openai_json(
             raise LLMError("LLM did not return a JSON object")
         return parsed
     except httpx.TimeoutException as exc:
-        logger.warning("OpenAI request timed out after %ss", settings.llm_timeout_seconds)
+        logger.warning("OpenAI request timed out after %ss", req_timeout)
         raise LLMError("LLM request timed out") from exc
     except Exception as exc:
         logger.exception("OpenAI request failed")

@@ -695,7 +695,14 @@ def research_dossiers(
                         )
                         if c_status == "hit" and isinstance(cached_data.get("dossier"), dict):
                             return VerifiedDossier.model_validate(cached_data["dossier"])
-                        return holder["dossier"]
+                        if holder["dossier"] is not None:
+                            return holder["dossier"]
+                        if isinstance(cached_data.get("dossier"), dict):
+                            fallback_d = VerifiedDossier.model_validate(cached_data["dossier"])
+                            if "deadline" not in _facts:
+                                fallback_d.deadline = FieldWithSource(value=_NOT_FOUND, source_url=fallback_d.official_url)
+                            return fallback_d
+                        return None
                 except LLMError:
                     raise
                 except Exception as exc:

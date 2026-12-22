@@ -54,12 +54,12 @@ Return JSON with exact keys:
 - extracurriculars_leadership: {{"summary": "...", "school_initiatives": ["..."], "club_and_simulation_ideas": ["..."], "tutoring_and_service_ideas": ["..."]}}
 {_P_RULES}"""
 
-_PROJECT_IDEAS_PROMPT = f"""You are generating High-Impact Project Ideas (8 to 10 rows) derived from the student's interests, hobbies, sports, signature_themes, and intended major.
-Each row must include concrete `first_steps`, `expected_output`, `time_estimate` fitting `hours_per_week_available`, `difficulty` suited to grade, `profile_link`, and `why_you`.
+_PROJECT_IDEAS_PROMPT = f"""You are generating High-Impact Project Ideas (5 to 7 rows) derived from the student's interests, hobbies, sports, signature_themes, and intended major.
+Each row must include concise, concrete `first_steps`, `expected_output`, `time_estimate` fitting `hours_per_week_available`, `difficulty` suited to grade, `profile_link`, and `why_you`.
 Return JSON with exact key:
 - rows: [
     {{"project_title": "...", "description": "...", "first_steps": "...", "expected_output": "...", "time_estimate": "...", "difficulty": "...", "impact_outcome": "...", "how_to_publicize": "...", "profile_link": "...", "why_you": "..."}}
-  ] (8 to 10 items)
+  ] (5 to 7 items)
 {_P_RULES}"""
 
 _RESEARCH_TOPICS_PROMPT = f"""You are generating Research Topics tailored to the student's intended major, signature_themes, and interests (6 to 8 rows).
@@ -99,7 +99,7 @@ def _run_validated_p_call(
     llm_fn: Any = None,
 ) -> dict[str, Any]:
     caller = llm_fn or call_gemini_json
-    t_override = 90.0 if llm_fn is None else None
+    t_override = 120.0 if llm_fn is None else None
     kw = {"timeout_override": t_override} if t_override is not None else {}
     raw = caller(system_prompt=prompt, user_payload=user_payload, settings=settings, **kw)
     errors = validate_p_class_payload(raw, student_name=student_name)

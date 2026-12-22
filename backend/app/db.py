@@ -21,7 +21,11 @@ def get_pool() -> ConnectionPool:
             conninfo=settings.database_url,
             min_size=1,
             max_size=10,
-            kwargs={"row_factory": dict_row, "prepare_threshold": None},
+            max_lifetime=240,
+            max_idle=60,
+            reconnect_timeout=10,
+            check=ConnectionPool.check_connection,
+            kwargs={"row_factory": dict_row, "prepare_threshold": None, "connect_timeout": 15},
         )
     return _pool
 
