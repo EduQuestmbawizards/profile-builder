@@ -51,6 +51,7 @@ export function ReportV2Viewer({
   accessToken,
   studentId,
   isCounsellor = false,
+  isGenerating = false,
   onRegenerateSection,
   onReportUpdated,
 }: {
@@ -58,6 +59,7 @@ export function ReportV2Viewer({
   accessToken: string;
   studentId: string;
   isCounsellor?: boolean;
+  isGenerating?: boolean;
   onRegenerateSection?: (sectionId: string) => void;
   onReportUpdated?: (updated: ReportV2SectionData, sectionId: string) => void;
 }) {
@@ -147,8 +149,14 @@ export function ReportV2Viewer({
         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600 flex flex-wrap items-center justify-between gap-2">
           <span>{emptyReason || "No verified opportunities found for this section yet."}</span>
           {onRegenerateSection && (
-            <Button size="sm" variant="outline" onClick={() => onRegenerateSection(sec.section_id)}>
-              <RefreshCw className="h-3.5 w-3.5 mr-1" /> Try again
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isGenerating}
+              onClick={() => onRegenerateSection(sec.section_id)}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isGenerating ? "animate-spin" : ""}`} />
+              {isGenerating ? "Generating..." : "Try again"}
             </Button>
           )}
         </div>

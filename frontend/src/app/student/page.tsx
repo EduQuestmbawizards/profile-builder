@@ -212,6 +212,7 @@ export default function StudentDashboardPage() {
             report={latestReport}
             accessToken={token || ""}
             studentId={user.id}
+            isGenerating={generating}
             onRegenerateSection={() => handleGenerate()}
           />
         ) : (
