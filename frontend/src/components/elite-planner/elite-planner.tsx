@@ -372,7 +372,7 @@ export function ElitePlanner({
                 </thead>
                 <tbody>
                   {c.enrichment
-                    .filter((item) => item.verification_status !== "watchlist" && item.eligibility_status !== "unknown" && item.verification_status !== "rejected")
+                    .filter((item) => item.verification_status !== "rejected")
                     .map((item, i) => (
                     <tr key={item.catalog_id} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
                       <td className="p-3 border-b border-[#e2e8f0] font-semibold">{item.name}</td>
@@ -388,11 +388,28 @@ export function ElitePlanner({
                       <td className="p-3 border-b border-[#e2e8f0]">{item.deadline_text}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">
                         <div>{item.why_it_matters}</div>
-                        {item.confirmed_fields && item.confirmed_fields.length > 0 && (
-                          <div className="mt-1 text-[11px] text-[#0f766e]">
-                            Confirmed: {item.confirmed_fields.join(", ")}
-                          </div>
-                        )}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold capitalize ${
+                            item.verification_status === "verified"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : item.verification_status === "auto_checked"
+                              ? "bg-sky-100 text-sky-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}>
+                            {item.verification_status === "verified"
+                              ? "Verified"
+                              : item.verification_status === "auto_checked"
+                              ? "Auto-checked"
+                              : item.verification_status === "watchlist"
+                              ? "Unverified — Watchlist"
+                              : item.verification_status.replace("_", " ")}
+                          </span>
+                          {item.confirmed_fields && item.confirmed_fields.length > 0 && (
+                            <span className="text-[11px] text-[#0f766e]">
+                              Confirmed: {item.confirmed_fields.join(", ")}
+                            </span>
+                          )}
+                        </div>
                         <SourceLinkBadge url={item.source_url} />
                       </td>
                       <td className="p-3 border-b border-[#e2e8f0]">
@@ -447,7 +464,7 @@ export function ElitePlanner({
                 </thead>
                 <tbody>
                   {c.summer
-                    .filter((item) => item.verification_status !== "watchlist" && item.eligibility_status !== "unknown" && item.verification_status !== "rejected")
+                    .filter((item) => item.verification_status !== "rejected")
                     .map((item, i) => (
                     <tr key={item.catalog_id} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
                       <td className="p-3 border-b border-[#e2e8f0]">
@@ -474,7 +491,15 @@ export function ElitePlanner({
                       </td>
                       <td className="p-3 border-b border-[#e2e8f0]">{item.fees_text}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">
-                        <div className="text-xs capitalize">{item.verification_status.replace("_", " ")}</div>
+                        <div className="text-xs font-semibold capitalize">
+                          {item.verification_status === "verified"
+                            ? "Verified"
+                            : item.verification_status === "auto_checked"
+                            ? "Auto-checked"
+                            : item.verification_status === "watchlist"
+                            ? "Unverified — Watchlist"
+                            : item.verification_status.replace("_", " ")}
+                        </div>
                         {item.confirmed_fields && item.confirmed_fields.length > 0 && (
                           <div className="mt-0.5 text-[11px] text-[#0f766e]">
                             Confirmed: {item.confirmed_fields.join(", ")}

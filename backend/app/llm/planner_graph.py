@@ -48,10 +48,14 @@ logger = logging.getLogger("pb.planner_graph")
 _FIELD_SYNONYMS: dict[str, set[str]] = {
     "finance": {"finance", "economics", "business", "entrepreneurship", "data_science", "writing", "communication", "general"},
     "business": {"business", "finance", "economics", "entrepreneurship", "data_science", "writing", "communication", "general"},
+    "management": {"business", "finance", "economics", "entrepreneurship", "data_science", "writing", "communication", "general"},
+    "entrepreneurship": {"entrepreneurship", "business", "finance", "economics", "data_science", "writing", "communication", "general"},
     "economics": {"economics", "finance", "business", "data_science", "writing", "communication", "general"},
     "medicine": {"biology", "science", "writing", "communication", "education", "general"},
     "biology": {"biology", "science", "writing", "communication", "education", "general"},
     "computer science": {"data_science", "science", "entrepreneurship", "writing", "communication", "general"},
+    "artificial intelligence": {"data_science", "science", "entrepreneurship", "writing", "communication", "general"},
+    "engineering": {"data_science", "science", "entrepreneurship", "writing", "communication", "general"},
     "cs": {"data_science", "science", "entrepreneurship", "writing", "communication", "general"},
 }
 
@@ -86,13 +90,16 @@ class _PlannerState(TypedDict, total=False):
 
 
 def _derive_student_fields(profile: dict[str, Any]) -> set[str]:
+    goals = profile.get("goals")
+    goal_parts = list(goals.values()) if isinstance(goals, dict) else [goals or ""]
     blob = " ".join(
         str(x).lower()
         for x in [
-            profile.get("goals") or "",
+            *goal_parts,
             profile.get("interests") or "",
             profile.get("intended_major") or "",
             profile.get("hobbies") or "",
+            profile.get("achievements") or "",
         ]
     )
     matched: set[str] = set()
@@ -611,8 +618,9 @@ def _extract_catalog_candidates(
         ]
     elif kind == "enrichment":
         queries = [
-            f"high school {target_field} certification academic enrichment program official",
-            f"online {target_field} courses workshops high school students",
+            f"essential online courses certifications {target_field} high school Coursera edX university official",
+            f"best {target_field} foundational courses workshops enrichment high school students",
+            f"high school {target_field} academic enrichment program official",
         ]
     else:
         queries = [
@@ -951,7 +959,14 @@ def run_planner_pipeline(
         )
         goals = sanitized.get("goals")
         if isinstance(goals, dict):
-            field_guess = str(goals.get("intended_major") or goals.get("target") or goals.get("field") or "").strip()
+            field_guess = str(
+                goals.get("target_major")
+                or goals.get("intended_major")
+                or goals.get("primary_goal")
+                or goals.get("target")
+                or goals.get("field")
+                or ""
+            ).strip()
         else:
             field_guess = str(goals or "").strip()
         return {
@@ -966,7 +981,8 @@ def run_planner_pipeline(
         if on_step:
             on_step("Building overview & gap analysis")
         raw = _call_validated(
-            "Build Tab 1 (Overview & Profile) JSON matching schema: "
+            "Build Tab 1 (Overview & Profile) JSON matching schema using EVERY detail the student provided "
+            "(target major, goals, subjects, hobbies, sports, activities, leadership, achievements, countries, budget): "
             "{strengths: [{category, bullets[], is_empty, suggestion}] (exact 4 categories: "
             "Academic Foundation; Communication & Intellectual Expression; Sports & Personal Discipline; "
             "Leadership, Collaboration & Service — NEVER invent medals/ranks/activities; mark empty ones is_empty=true with suggestion), "
@@ -1043,8 +1059,8 @@ def run_planner_pipeline(
         student_country = str(raw_profile.get("country") or raw_profile.get("location") or "")
         student_citizenship = str(raw_profile.get("citizenship") or "")
 
-        max_per_kind = max(4, min(int(getattr(settings, "max_research_per_section", 6)) * 2, 12))
-        pages_budget = max(4, int(getattr(settings, "research_max_pages_per_run", 25)) // 3)
+        max_per_kind = max(6, min(int(getattr(settings, "max_research_per_section", 6)) * 2, 16))
+        pages_budget = max(6, int(getattr(settings, "research_max_pages_per_run", 25)) // 3)
 
         bucket_by_kind = {
             "competition": comps,
