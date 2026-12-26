@@ -111,32 +111,131 @@ def _assert_student_access(user: AuthenticatedUser, student_id: str, *, allow_co
 
 
 def _hydrate_item_states(content: dict[str, Any], student_id: str) -> dict[str, Any]:
+    out = dict(content or {})
+
+    # Collect all UUID catalog_ids across competitions, enrichment, summer, and custom_tabs
+    import uuid as _uuid
+
+    def _is_uuid(val: Any) -> bool:
+        try:
+            _uuid.UUID(str(val))
+            return True
+        except Exception:
+            return False
+
+    cat_ids: set[str] = set()
+    if isinstance(out.get("competitions"), dict) and isinstance(out["competitions"].get("groups"), dict):
+        for arr in out["competitions"]["groups"].values():
+            for it in arr or []:
+                if isinstance(it, dict) and _is_uuid(it.get("catalog_id")):
+                    cat_ids.add(str(it["catalog_id"]))
+    for key in ("enrichment", "summer"):
+        for it in out.get(key) or []:
+            if isinstance(it, dict) and _is_uuid(it.get("catalog_id")):
+                cat_ids.add(str(it["catalog_id"]))
+    for ct in out.get("custom_tabs") or []:
+        if isinstance(ct, dict):
+            for it in ct.get("items") or []:
+                if isinstance(it, dict) and _is_uuid(it.get("catalog_id")):
+                    cat_ids.add(str(it["catalog_id"]))
+
     with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM pb_planner_item_states WHERE student_id = %s", (student_id,))
         states = {str(r["catalog_id"]): r for r in cur.fetchall()}
+        catalog_rows: dict[str, dict[str, Any]] = {}
+        if cat_ids:
+            cur.execute(
+                """
+                SELECT id, verification_status, verification_note, confirmed_fields,
+                       eligibility_quote, deadline_quote, source_url, source_type, eligibility
+                FROM pb_opportunity_catalog
+                WHERE id = ANY(%s::uuid[])
+                """,
+                (list(cat_ids),),
+            )
+            catalog_rows = {str(r["id"]): r for r in cur.fetchall()}
 
     def _merge(it: dict[str, Any]) -> dict[str, Any]:
-        st = states.get(str(it.get("catalog_id")))
-        if not st:
-            return it
-        return {
-            **it,
-            "decision": st["decision"],
-            "score_academic": st["score_academic"],
-            "score_eligibility": st["score_eligibility"],
-            "score_affordability": st["score_affordability"],
-            "score_schedule": st["score_schedule"],
-        }
+        cid = str(it.get("catalog_id"))
+        merged = dict(it)
+        cat = catalog_rows.get(cid)
+        if cat:
+            vs = str(cat.get("verification_status") or merged.get("verification_status") or "unverified")
+            el_text = str(cat.get("eligibility") or merged.get("eligibility") or "")
+            has_el = bool(el_text.strip()) and not el_text.strip().lower().startswith(("not verified", "not found", "unknown", "check official"))
+            if vs == "verified" and has_el:
+                el_status = "eligible" if merged.get("eligibility_status") != "excluded" else "excluded"
+                note = cat.get("verification_note") or "Admin verified."
+            elif vs == "rejected":
+                el_status = "excluded"
+                note = cat.get("verification_note") or "Rejected during admin review."
+            elif vs == "auto_checked":
+                el_status = "unknown"
+                note = "Auto-checked, confirm on official page."
+            else:
+                el_status = "unknown"
+                note = cat.get("verification_note") or merged.get("verification_note")
+            merged.update(
+                {
+                    "verification_status": vs,
+                    "verification_note": note,
+                    "confirmed_fields": list(cat.get("confirmed_fields") or []),
+                    "eligibility_quote": cat.get("eligibility_quote"),
+                    "deadline_quote": cat.get("deadline_quote"),
+                    "source_url": cat.get("source_url") or merged.get("source_url"),
+                    "source_type": cat.get("source_type") or merged.get("source_type"),
+                    "eligibility_status": el_status,
+                }
+            )
+        st = states.get(cid)
+        if st:
+            merged.update(
+                {
+                    "decision": st["decision"],
+                    "score_academic": st["score_academic"],
+                    "score_eligibility": st["score_eligibility"],
+                    "score_affordability": st["score_affordability"],
+                    "score_schedule": st["score_schedule"],
+                }
+            )
+        return merged
 
-    out = dict(content or {})
     if isinstance(out.get("competitions"), dict) and isinstance(out["competitions"].get("groups"), dict):
+        new_groups = {g: [_merge(i) for i in arr] for g, arr in out["competitions"]["groups"].items()}
+        # Rebuild deadline tracker on read strictly from admin-approved ('verified') non-closed items
+        verified_upcoming = [
+            it
+            for arr in new_groups.values()
+            for it in arr
+            if it.get("verification_status") == "verified" and not it.get("is_closed") and it.get("deadline_at")
+        ]
+        by_month: dict[str, list[dict[str, Any]]] = {}
+        for it in sorted(verified_upcoming, key=lambda x: str(x.get("deadline_at") or "9999")):
+            ym = str(it["deadline_at"])[:7]
+            by_month.setdefault(ym, []).append(it)
+        tracker = [
+            {
+                "month": ym,
+                "milestone": "; ".join(f"{i.get('deadline_at')}: {i.get('name')}" for i in items),
+                "proposed_action": "Confirm organizer requirements prior to submitting.",
+            }
+            for ym, items in by_month.items()
+        ]
         out["competitions"] = {
             **out["competitions"],
-            "groups": {g: [_merge(i) for i in arr] for g, arr in out["competitions"]["groups"].items()},
+            "groups": new_groups,
+            "tracker": tracker,
         }
     for key in ("enrichment", "summer"):
         if isinstance(out.get(key), list):
             out[key] = [_merge(i) for i in out[key]]
+    if isinstance(out.get("custom_tabs"), list):
+        out["custom_tabs"] = [
+            {**ct, "items": [_merge(i) for i in (ct.get("items") or [])]}
+            if isinstance(ct, dict)
+            else ct
+            for ct in out["custom_tabs"]
+        ]
     return out
 
 

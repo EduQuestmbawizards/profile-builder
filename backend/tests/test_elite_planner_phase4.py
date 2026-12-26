@@ -59,7 +59,7 @@ def test_auto_results_are_auto_checked_and_admin_approves_to_verified(client: Te
         opp_year=2027,
     )
     assert auto_item.verification_status == "auto_checked"
-    assert "admin approval" in (auto_item.verification_note or "").lower()
+    assert "auto-checked, confirm on official page" in (auto_item.verification_note or "").lower()
 
     # 2. Seed catalog row and test admin review queue approve/reject + 403 for non-admin
     admin, couns, stu = _seed_admin_counsellor_student(db_url)

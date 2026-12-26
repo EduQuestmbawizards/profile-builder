@@ -41,6 +41,8 @@ interface CatalogRow {
   verification_status: string;
   verification_note?: string | null;
   confirmed_fields?: string[] | null;
+  eligibility_quote?: string | null;
+  deadline_quote?: string | null;
   reviewed_at?: string | null;
 }
 
@@ -298,6 +300,24 @@ export default function AdminCatalogReviewPage() {
                         ) : (
                           <span className="text-slate-400">none</span>
                         )}
+                      </div>
+                      <div className="mt-1.5 grid gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-700">
+                        <div>
+                          <span className="font-semibold text-[#1B365D]">Eligibility quote:</span>{" "}
+                          {row.eligibility_quote ? (
+                            <span className="italic">&ldquo;{row.eligibility_quote}&rdquo;</span>
+                          ) : (
+                            <span className="text-slate-400">No quote captured yet</span>
+                          )}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-[#1B365D]">Deadline quote:</span>{" "}
+                          {row.deadline_quote ? (
+                            <span className="italic">&ldquo;{row.deadline_quote}&rdquo;</span>
+                          ) : (
+                            <span className="text-slate-400">No quote captured yet</span>
+                          )}
+                        </div>
                       </div>
                       {row.verification_note && (
                         <p className="text-xs text-slate-500">{row.verification_note}</p>

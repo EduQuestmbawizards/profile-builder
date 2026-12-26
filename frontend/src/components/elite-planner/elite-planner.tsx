@@ -1143,11 +1143,17 @@ export function ElitePlanner({
                           <td className="p-3 border-b border-[#e2e8f0]">{item.category}</td>
                           <td className="p-3 border-b border-[#e2e8f0]">
                             <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                              item.eligibility_status === "eligible"
+                              item.verification_status === "verified" && item.eligibility_status === "eligible"
                                 ? "bg-teal-100 text-[#0f766e]"
+                                : item.verification_status === "auto_checked"
+                                ? "bg-sky-100 text-sky-800"
                                 : "bg-slate-100 text-slate-700"
                             }`}>
-                              {item.eligibility_status === "eligible" ? "Eligible" : "Check eligibility"}
+                              {item.verification_status === "verified" && item.eligibility_status === "eligible"
+                                ? "Eligible"
+                                : item.verification_status === "auto_checked"
+                                ? "Auto-checked, confirm on official page"
+                                : "Check eligibility"}
                             </span>
                             {item.eligibility && <div className="mt-1 text-xs text-slate-600">{item.eligibility}</div>}
                           </td>

@@ -522,8 +522,10 @@ def reverify_catalog_rows(
             )
             missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
             new_status = "auto_checked" if not missing else ("partially_confirmed" if confirmed else "unverified")
+            stored_eq = q.get("eligibility_quote") if "eligibility" in confirmed else None
+            stored_dq = q.get("deadline_quote") if "deadline" in confirmed else None
             note = (
-                f"Auto-checked on organizer domain ({', '.join(confirmed)}). Pending admin approval."
+                "Auto-checked, confirm on official page."
                 if not missing
                 else (
                     f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
@@ -538,12 +540,14 @@ def reverify_catalog_rows(
                     SET confirmed_fields = %s,
                         verification_status = %s,
                         verification_note = %s,
+                        eligibility_quote = %s,
+                        deadline_quote = %s,
                         source_type = 'official',
                         checked_at = now(),
                         updated_at = now()
                     WHERE id = %s AND verification_status <> 'verified' AND verification_status <> 'rejected'
                     """,
-                    (confirmed, new_status, note, item["id"]),
+                    (confirmed, new_status, note, stored_eq, stored_dq, item["id"]),
                 )
             updated += 1
         return True

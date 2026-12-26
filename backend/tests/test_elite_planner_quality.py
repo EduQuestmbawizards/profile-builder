@@ -105,7 +105,7 @@ def test_verified_requires_all_4_else_partially_confirmed_and_eligible_requires_
         opp_year=2027,
     )
     assert ok.verification_status == "auto_checked"
-    assert ok.eligibility_status == "eligible"
+    assert ok.eligibility_status == "unknown"
 
     # Missing deadline -> partially_confirmed (not verified), shows missing
     partial = pg._verify_item_accuracy(
@@ -123,7 +123,7 @@ def test_verified_requires_all_4_else_partially_confirmed_and_eligible_requires_
     )
     assert partial.verification_status == "partially_confirmed"
     assert "missing: deadline" in (partial.verification_note or "").lower()
-    assert partial.eligibility_status == "eligible"
+    assert partial.eligibility_status == "unknown"
 
     # HPMP/SMP/IMedC style: nothing confirmed -> eligibility_status MUST be 'unknown', never 'eligible'
     unconf = pg._verify_item_accuracy(

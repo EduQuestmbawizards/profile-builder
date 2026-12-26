@@ -252,15 +252,18 @@ def test_reverify_catalog_row_valid_quote_promotes_unknown_to_eligible(db_url: s
 
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT verification_status, confirmed_fields, eligibility FROM pb_opportunity_catalog WHERE id = %s",
+                "SELECT verification_status, confirmed_fields, eligibility, eligibility_quote, deadline_quote FROM pb_opportunity_catalog WHERE id = %s",
                 (row_id,),
             )
-            vs, cf, elig = cur.fetchone()
+            vs, cf, elig, eq, dq = cur.fetchone()
         assert vs == "auto_checked"
         assert set(cf) == {"name", "cycle", "eligibility", "deadline"}
+        assert eq == "Open to high school students in grades 9-12 worldwide, including India."
+        assert dq == "Final registration deadline is March 15, 2027."
 
-        # Before quote confirmation, _verify_item_accuracy marks it unknown; after, eligible
-        before_view = pg._verify_item_accuracy(
+        # Auto-checked rows keep 'unknown' + "Auto-checked, confirm on official page."
+        # ONLY admin-approved 'verified' rows may show 'eligible'.
+        auto_view = pg._verify_item_accuracy(
             PlannerItemView(
                 catalog_id=row_id,
                 kind="competition",
@@ -270,28 +273,31 @@ def test_reverify_catalog_row_valid_quote_promotes_unknown_to_eligible(db_url: s
                 eligibility=elig,
                 deadline_at="2027-03-15",
                 deadline_text="March 15, 2027",
-                confirmed_fields=[],
-            ),
-            date(2026, 12, 26),
-            opp_year=2027,
-        )
-        after_view = pg._verify_item_accuracy(
-            PlannerItemView(
-                catalog_id=row_id,
-                kind="competition",
-                name="Alpha Quote Olympiad",
-                organizer="Alpha Quote Foundation",
-                source_url="https://alphaquote.org/2027",
-                eligibility=elig,
-                deadline_at="2027-03-15",
-                deadline_text="March 15, 2027",
+                verification_status="auto_checked",
                 confirmed_fields=list(cf),
             ),
             date(2026, 12, 26),
             opp_year=2027,
         )
-        assert before_view.eligibility_status == "unknown"
-        assert after_view.eligibility_status == "eligible"
+        verified_view = pg._verify_item_accuracy(
+            PlannerItemView(
+                catalog_id=row_id,
+                kind="competition",
+                name="Alpha Quote Olympiad",
+                organizer="Alpha Quote Foundation",
+                source_url="https://alphaquote.org/2027",
+                eligibility=elig,
+                deadline_at="2027-03-15",
+                deadline_text="March 15, 2027",
+                verification_status="verified",
+                confirmed_fields=list(cf),
+            ),
+            date(2026, 12, 26),
+            opp_year=2027,
+        )
+        assert auto_view.eligibility_status == "unknown"
+        assert "auto-checked, confirm on official page" in (auto_view.verification_note or "").lower()
+        assert verified_view.eligibility_status == "eligible"
 
 
 def test_reverify_catalog_row_invented_quote_rejected_and_pauses_on_quota(db_url: str, monkeypatch):
@@ -395,3 +401,106 @@ def test_blog_knowledge_base_prep_sites_and_team_logistics_rejected():
     )
     assert "eligibility" not in cf
     assert "deadline" in cf
+
+
+def test_admin_approval_updates_saved_planner_on_read_without_regenerating(client, db_url: str):
+    import json
+    import uuid
+    from tests.jwt_helpers import make_test_jwt
+
+    admin_id = str(uuid.uuid4())
+    stu_id = str(uuid.uuid4())
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO auth.users (id, email) VALUES (%s, 'adm11@ex.test'), (%s, 'stu11@ex.test')", (admin_id, stu_id))
+            cur.execute(
+                "INSERT INTO pb_users (id, email, name, role, is_active, consent_status) VALUES "
+                "(%s, 'adm11@ex.test', 'Admin', 'admin', true, 'verified'), "
+                "(%s, 'stu11@ex.test', 'Stu', 'student', true, 'verified')",
+                (admin_id, stu_id),
+            )
+            cur.execute(
+                """
+                INSERT INTO pb_opportunity_catalog (
+                    kind, name, organizer, category, cycle_year, source_url, source_type,
+                    eligibility, deadline_at, deadline_text, verification_status, confirmed_fields,
+                    eligibility_quote, deadline_quote
+                ) VALUES (
+                    'competition', 'Gamma Approval Olympiad', 'Gamma Foundation', 'Economics', 2027,
+                    'https://gammafoundation.org/2027', 'official',
+                    'Grades 9-12 worldwide', '2027-06-15', 'June 15, 2027', 'auto_checked',
+                    ARRAY['name','cycle','eligibility','deadline'],
+                    'Open to grades 9-12 worldwide.',
+                    'Deadline June 15, 2027.'
+                ) RETURNING id
+                """
+            )
+            cat_id = str(cur.fetchone()[0])
+            content = {
+                "student_first_name": "Stu",
+                "student_class": "Class 11",
+                "roadmap_title": "Economics Roadmap",
+                "opportunity_year": 2027,
+                "pathway_formula": "Economics + Data",
+                "overview": {"strengths": [], "gap_intro": "", "gaps": [], "strategic_opportunity": {"formula": "", "spike_title": "", "takeaway_quote": "", "closing": ""}},
+                "competitions": {
+                    "audit_note": "",
+                    "groups": {
+                        "Field": [
+                            {
+                                "catalog_id": cat_id,
+                                "kind": "competition",
+                                "name": "Gamma Approval Olympiad",
+                                "category": "Economics",
+                                "eligibility": "Grades 9-12 worldwide",
+                                "eligibility_status": "unknown",
+                                "verification_status": "auto_checked",
+                                "deadline_at": "2027-06-15",
+                                "deadline_text": "June 15, 2027",
+                                "source_url": "https://gammafoundation.org/2027",
+                            }
+                        ]
+                    },
+                    "tracker": [],
+                    "deadline_clusters": [],
+                    "possible_clashes": [],
+                },
+                "enrichment": [],
+                "summer": [],
+                "summer_timeline": [],
+                "custom_tabs": [],
+                "data_science": {"title": "DS", "weak_statement": "", "strong_statement": "", "profile_a": "", "narrative_quote": ""},
+                "ai_ml": {"title": "AI", "weak_framing": "", "strong_framing": "", "narrative_quote": "", "recommended_positioning": ""},
+                "flagship": {"recommendation": "", "option_1_title": "", "option_1_body": "", "option_2_title": "", "option_2_body": "", "narrative_quote": ""},
+            }
+            cur.execute(
+                "INSERT INTO pb_planners (student_id, status, content) VALUES (%s, 'pending_approval', %s::jsonb)",
+                (stu_id, json.dumps(content)),
+            )
+
+    hdr_stu = {"Authorization": f"Bearer {make_test_jwt(stu_id, 'stu11@ex.test')}"}
+    hdr_adm = {"Authorization": f"Bearer {make_test_jwt(admin_id, 'adm11@ex.test')}"}
+
+    # Before admin approval: auto_checked -> NOT eligible, NOT in tracker
+    r1 = client.get(f"/api/students/{stu_id}/planner", headers=hdr_stu)
+    assert r1.status_code == 200
+    item1 = r1.json()["content"]["competitions"]["groups"]["Field"][0]
+    assert item1["verification_status"] == "auto_checked"
+    assert item1["eligibility_status"] == "unknown"
+    assert "auto-checked, confirm on official page" in (item1["verification_note"] or "").lower()
+    assert item1["eligibility_quote"] == "Open to grades 9-12 worldwide."
+    assert item1["deadline_quote"] == "Deadline June 15, 2027."
+    assert r1.json()["content"]["competitions"]["tracker"] == []
+
+    # Admin approves the catalog row
+    rev = client.post(f"/api/admin/catalog/{cat_id}/review", headers=hdr_adm, json={"action": "approve"})
+    assert rev.status_code == 200
+
+    # Same saved planner read again (NO regeneration): now 'verified' + 'eligible' + in tracker
+    r2 = client.get(f"/api/students/{stu_id}/planner", headers=hdr_stu)
+    assert r2.status_code == 200
+    item2 = r2.json()["content"]["competitions"]["groups"]["Field"][0]
+    assert item2["verification_status"] == "verified"
+    assert item2["eligibility_status"] == "eligible"
+    assert len(r2.json()["content"]["competitions"]["tracker"]) == 1
+    assert "Gamma Approval Olympiad" in r2.json()["content"]["competitions"]["tracker"][0]["milestone"]

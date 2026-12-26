@@ -195,6 +195,8 @@ class PlannerItemView(BaseModel):
     verification_status: VerificationStatus = "unverified"
     verification_note: str | None = None
     confirmed_fields: list[str] = Field(default_factory=list)
+    eligibility_quote: str | None = None
+    deadline_quote: str | None = None
     eligibility_status: Literal["eligible", "excluded", "unknown"] = "unknown"
     checked_at: str | None = None
     live_status: str = "unverified"

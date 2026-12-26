@@ -323,6 +323,8 @@ def _row_to_item(row: dict[str, Any], today: date) -> PlannerItemView:
         verification_status=row.get("verification_status") or "unverified",
         verification_note=row.get("verification_note"),
         confirmed_fields=list(row.get("confirmed_fields") or []),
+        eligibility_quote=row.get("eligibility_quote"),
+        deadline_quote=row.get("deadline_quote"),
         country_or_online=str(row.get("country_or_online") or "Check official page"),
         age_grade_text=str(row.get("age_grade_text") or "Check official page"),
         financial_aid=str(row.get("financial_aid") or "Check official page"),
@@ -1152,7 +1154,7 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
         missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
         if not missing:
             ver_status = "auto_checked"
-            ver_note = f"Auto-checked on organizer domain ({', '.join(confirmed)}). Pending admin approval to mark verified."
+            ver_note = "Auto-checked, confirm on official page."
         elif confirmed:
             ver_status = "partially_confirmed"
             ver_note = f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
@@ -1172,16 +1174,19 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
     if date_st["is_closed"] and "closed" not in dl_text.lower() and "last cycle" not in dl_text.lower():
         dl_text = f"{dl_text} (Closed)"
 
-    # Rule 4: 'eligible' requires confirmed eligibility from an official page
-    # OR admin-approved verified status with non-empty eligibility evidence
+    # Rule 4: ONLY admin-approved ('verified') rows may show 'eligible' or enter recommendations/deadline tracker.
+    # Auto-checked rows keep 'unknown' with note 'Auto-checked, confirm on official page.'
     el_text = it.eligibility.strip() if it.eligibility else ""
     el_status = it.eligibility_status
     has_el_evidence = bool(el_text) and not el_text.lower().startswith(("not verified", "not found", "unknown", "check official"))
-    if source_type == "official" and ("eligibility" in confirmed or (ver_status == "verified" and has_el_evidence)):
+    if ver_status == "verified" and source_type == "official" and has_el_evidence:
         if el_status != "excluded":
             el_status = "eligible"
     else:
-        el_status = "unknown"
+        if el_status != "excluded":
+            el_status = "unknown"
+        if ver_status == "auto_checked":
+            ver_note = "Auto-checked, confirm on official page."
         if not el_text or el_text.lower().startswith(("not verified", "not found")):
             el_text = "Unknown — check official page"
 
@@ -1249,20 +1254,22 @@ def _upsert_catalog_row(conn, rec: dict[str, Any], field_tag: str, opp_year: int
               eligibility, cycle_year, deadline_at, deadline_text,
               event_timeline, programme_dates, fees_text, why_it_matters,
               profile_value, source_url, source_type, verification_status,
-              verification_note, checked_at
+              verification_note, eligibility_quote, deadline_quote, checked_at
             )
             VALUES (
               %s, %s, %s, %s, %s, %s, %s,
               %s, %s, %s, %s,
               %s, %s, %s, %s,
               %s, %s, %s, %s,
-              %s, now()
+              %s, %s, %s, now()
             )
             ON CONFLICT (kind, lower(name), COALESCE(cycle_year, 0))
             DO UPDATE SET
               fields = (SELECT ARRAY(SELECT DISTINCT unnest(pb_opportunity_catalog.fields || EXCLUDED.fields))),
               source_url = COALESCE(EXCLUDED.source_url, pb_opportunity_catalog.source_url),
               deadline_text = COALESCE(NULLIF(EXCLUDED.deadline_text, ''), pb_opportunity_catalog.deadline_text),
+              eligibility_quote = COALESCE(EXCLUDED.eligibility_quote, pb_opportunity_catalog.eligibility_quote),
+              deadline_quote = COALESCE(EXCLUDED.deadline_quote, pb_opportunity_catalog.deadline_quote),
               updated_at = now()
             RETURNING *
             """,
@@ -1287,6 +1294,8 @@ def _upsert_catalog_row(conn, rec: dict[str, Any], field_tag: str, opp_year: int
                 src_type,
                 ver_status,
                 "Discovered via live search; verify against official page before booking.",
+                str(rec["eligibility_quote"]).strip() if rec.get("eligibility_quote") else None,
+                str(rec["deadline_quote"]).strip() if rec.get("deadline_quote") else None,
             ),
         )
         return cur.fetchone()
@@ -1622,6 +1631,8 @@ def run_planner_pipeline(
                                 "verification_status": ver_status,
                                 "verification_note": ver_note,
                                 "confirmed_fields": confirmed,
+                                "eligibility_quote": str(cand["eligibility_quote"]).strip() if cand.get("eligibility_quote") else None,
+                                "deadline_quote": str(cand["deadline_quote"]).strip() if cand.get("deadline_quote") else None,
                                 "eligibility_status": el_status,
                             }
                         )
@@ -1651,6 +1662,8 @@ def run_planner_pipeline(
                             verification_status=ver_status,  # type: ignore[arg-type]
                             verification_note=ver_note,
                             confirmed_fields=confirmed,
+                            eligibility_quote=str(cand["eligibility_quote"]).strip() if cand.get("eligibility_quote") else None,
+                            deadline_quote=str(cand["deadline_quote"]).strip() if cand.get("deadline_quote") else None,
                             checked_at=ref_today.isoformat(),
                         )
                     )
@@ -1816,7 +1829,7 @@ def run_planner_pipeline(
             on_step("Computing deadline tracker & clashes")
         upcoming = [
             it for it in state.get("matched_competitions", [])
-            if not it.is_closed and it.deadline_at
+            if it.verification_status == "verified" and not it.is_closed and it.deadline_at
         ]
         tracker: list[TrackerRow] = []
         by_month: dict[str, list[PlannerItemView]] = {}
