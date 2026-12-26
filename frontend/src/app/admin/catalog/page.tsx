@@ -63,6 +63,14 @@ export default function AdminCatalogReviewPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<Partial<CatalogRow>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [tavilyUsage, setTavilyUsage] = useState<{
+    month_key: string;
+    credits_used: number;
+    calls_count: number;
+    monthly_limit: number;
+    percent_used: number;
+    warning_80_pct: boolean;
+  } | null>(null);
 
   async function loadRows(nextFilter = filter) {
     setLoading(true);
@@ -93,7 +101,12 @@ export default function AdminCatalogReviewPage() {
           return;
         }
         setUser(me);
-        await loadRows(filter);
+        await Promise.all([
+          loadRows(filter),
+          apiFetch<typeof tavilyUsage>("/api/admin/catalog/usage/tavily")
+            .then((u) => setTavilyUsage(u))
+            .catch(() => null),
+        ]);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load admin session");
         setLoading(false);
@@ -201,6 +214,30 @@ export default function AdminCatalogReviewPage() {
             ))}
           </div>
         </div>
+
+        {tavilyUsage && (
+          <div className={`rounded-xl border p-4 ${tavilyUsage.warning_80_pct ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div className="font-semibold text-[#1B365D]">
+                Tavily Monthly Credits ({tavilyUsage.month_key}) — 1 credit per basic search
+              </div>
+              <div className="font-mono text-xs text-slate-700">
+                {tavilyUsage.credits_used} / {tavilyUsage.monthly_limit} credits ({tavilyUsage.percent_used}%)
+              </div>
+            </div>
+            <div className="mt-2 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+              <div
+                className={`h-full ${tavilyUsage.warning_80_pct ? "bg-amber-500" : "bg-[#0D7377]"}`}
+                style={{ width: `${Math.min(100, tavilyUsage.percent_used)}%` }}
+              />
+            </div>
+            {tavilyUsage.warning_80_pct && (
+              <p className="mt-2 text-xs font-semibold text-amber-900">
+                Warning: Monthly Tavily usage has reached {tavilyUsage.percent_used}% (80%+ threshold).
+              </p>
+            )}
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">

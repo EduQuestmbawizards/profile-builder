@@ -633,6 +633,13 @@ def build_planner_html(planner_row: dict[str, Any]) -> str:
     <h3>Outcomes Checklist</h3>
     <ul>{''.join(f'<li>{_esc(o)}</li>' for o in (fl.get('outcomes_checklist') or []))}</ul>
   </section>
+  {''.join(
+      f"<section class='page-break'><h2>{_esc(t.get('title'))} (Custom Tab)</h2>"
+      f"<table><thead><tr><th>Name</th><th>Category</th><th>Eligibility</th><th>Deadline</th><th>Verification</th></tr></thead>"
+      f"<tbody>{_planner_item_rows_html(t.get('items') or [])}</tbody></table></section>"
+      for t in (c.get("custom_tabs") or [])
+      if isinstance(t, dict)
+  )}
   <footer>EduQuest Elite Planner &mdash; {name} &bull; Last verification: {_esc(c.get('last_verified_at') or '')}</footer>
 </body></html>"""
 

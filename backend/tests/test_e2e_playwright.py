@@ -267,6 +267,7 @@ def test_playwright_e2e_replay_generate_navigate_ask_ai_and_export_pdf(
             page.fill('input[type="password"]', "Password123!")
             page.click('button[type="submit"]')
             page.wait_for_url(f"**/student", timeout=15000)
+            page.goto(f"http://127.0.0.1:{port}/student/report", wait_until="networkidle")
 
             # Generate Report
             page.get_by_role("button", name="Generate Report").click()

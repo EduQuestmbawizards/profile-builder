@@ -8,6 +8,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { api, getDestinationForUser, UserMe } from "@/lib/api";
 import { ElitePlanner } from "@/components/elite-planner/elite-planner";
 import { PlannerInlineEditor } from "@/components/elite-planner/planner-inline-editor";
+import { CustomTabsSection } from "@/components/elite-planner/custom-tabs-bar";
 import { DecisionValue, PathwayDecisions, PlannerRecord } from "@/types/planner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -280,6 +281,15 @@ export default function StudentPlannerPage() {
         onUpdatePathwayDecision={handleUpdatePathway}
         onRetryTab={(tab) => handleGenerate(tab)}
       />
+      {token && user && (
+        <CustomTabsSection
+          token={token}
+          studentId={user.id}
+          customTabs={planner.content.custom_tabs || []}
+          onPlannerUpdated={(updated) => setPlanner(updated)}
+          onSearchMoreBuiltin={(tab) => handleGenerate(tab)}
+        />
+      )}
     </div>
   );
 }

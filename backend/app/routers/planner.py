@@ -340,6 +340,198 @@ def update_planner_content(
     }
 
 
+class CustomTabCreateBody(BaseModel):
+    topic: str = Field(..., min_length=2, max_length=120)
+
+
+@router.post("/tabs")
+def create_custom_tab(
+    student_id: str,
+    body: CustomTabCreateBody,
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+):
+    """Add a custom researched tab ('+ Add tab') with sanitized topic & per-category Tavily budget."""
+    _assert_student_access(user, student_id)
+    from uuid import uuid4
+    from app.llm.planner_research import (
+        research_category_with_budget,
+        sanitize_custom_topic,
+        suggest_custom_tab_columns,
+    )
+    from app.llm.planner_graph import _parse_grade_num
+
+    clean_topic = sanitize_custom_topic(body.topic)
+    if len(clean_topic) < 2:
+        raise HTTPException(status_code=400, detail="Topic must contain at least 2 valid characters.")
+
+    with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id, content FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1", (student_id,))
+        planner_row = cur.fetchone()
+        if not planner_row:
+            raise HTTPException(status_code=404, detail="No planner found")
+        cur.execute(
+            'SELECT "class", goals, countries, citizenship, expected_graduation_year, date_of_birth FROM pb_profiles WHERE student_id = %s',
+            (student_id,),
+        )
+        prof = cur.fetchone() or {}
+        goals = prof.get("goals") if isinstance(prof.get("goals"), dict) else {}
+        target_field = str(goals.get("target_major") or goals.get("intended_major") or goals.get("primary_goal") or clean_topic)
+        target_countries = prof.get("countries") if isinstance(prof.get("countries"), list) else []
+        columns = suggest_custom_tab_columns(clean_topic, settings)
+        opp_year = int((planner_row["content"] or {}).get("opportunity_year") or 2027)
+        per_tab_budget = max(4, int(settings.max_tavily_calls_per_run) // 10)
+
+        items, checkpoint = research_category_with_budget(
+            conn=conn,
+            category=clean_topic,
+            topic=clean_topic,
+            target_field=target_field,
+            student_country="",
+            student_citizenship=str(prof.get("citizenship") or ""),
+            target_countries=[str(c) for c in target_countries],
+            grade_num=_parse_grade_num(prof.get("class")),
+            grad_year=prof.get("expected_graduation_year"),
+            dob=prof.get("date_of_birth"),
+            opp_year=opp_year,
+            budget_cap=per_tab_budget,
+            settings=settings,
+        )
+        new_tab = {
+            "id": f"tab-{uuid4().hex[:8]}",
+            "title": clean_topic,
+            "topic": clean_topic,
+            "columns": columns,
+            "items": [it.model_dump(mode="json") for it in items],
+            "checkpoint": checkpoint.model_dump(mode="json"),
+        }
+        content = dict(planner_row["content"] or {})
+        tabs = list(content.get("custom_tabs") or [])
+        tabs.append(new_tab)
+        content["custom_tabs"] = tabs
+        cur.execute(
+            "UPDATE pb_planners SET content = %s::jsonb, updated_at = now() WHERE id = %s RETURNING *",
+            (json.dumps(content, default=str), planner_row["id"]),
+        )
+        updated = cur.fetchone()
+    return {
+        **updated,
+        "id": str(updated["id"]),
+        "student_id": str(updated["student_id"]),
+        "content": apply_live_date_statuses(updated["content"] or {}),
+        "review_summary": _compute_review_summary(updated["content"] or {}),
+    }
+
+
+@router.post("/tabs/{tab_id}/search-more")
+def search_more_custom_tab(
+    student_id: str,
+    tab_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+):
+    """Resume/escalate research for an existing custom tab ('Search more')."""
+    _assert_student_access(user, student_id)
+    from app.llm.planner_research import research_category_with_budget
+    from app.llm.planner_graph import _parse_grade_num
+    from app.planner_schema import PlannerItemView
+
+    with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id, content FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1", (student_id,))
+        planner_row = cur.fetchone()
+        if not planner_row:
+            raise HTTPException(status_code=404, detail="No planner found")
+        content = dict(planner_row["content"] or {})
+        tabs = list(content.get("custom_tabs") or [])
+        idx = next((i for i, t in enumerate(tabs) if t.get("id") == tab_id), None)
+        if idx is None:
+            raise HTTPException(status_code=404, detail="Custom tab not found")
+        tab = dict(tabs[idx])
+        cur.execute(
+            'SELECT "class", goals, countries, citizenship, expected_graduation_year, date_of_birth FROM pb_profiles WHERE student_id = %s',
+            (student_id,),
+        )
+        prof = cur.fetchone() or {}
+        goals = prof.get("goals") if isinstance(prof.get("goals"), dict) else {}
+        target_field = str(goals.get("target_major") or goals.get("intended_major") or tab["topic"])
+        opp_year = int(content.get("opportunity_year") or 2027)
+        existing_items = [PlannerItemView.model_validate(x) for x in (tab.get("items") or [])]
+        next_tier = min(5, int((tab.get("checkpoint") or {}).get("tier_reached") or 0) + 1)
+
+        items, checkpoint = research_category_with_budget(
+            conn=conn,
+            category=tab["title"],
+            topic=tab["topic"],
+            target_field=target_field,
+            student_country="",
+            student_citizenship=str(prof.get("citizenship") or ""),
+            target_countries=[str(c) for c in (prof.get("countries") or [])],
+            grade_num=_parse_grade_num(prof.get("class")),
+            grad_year=prof.get("expected_graduation_year"),
+            dob=prof.get("date_of_birth"),
+            opp_year=opp_year,
+            budget_cap=max(4, int(settings.max_tavily_calls_per_run) // 10),
+            settings=settings,
+            existing_items=existing_items,
+            start_tier=next_tier,
+            min_target=max(8, len(existing_items) + 4),
+        )
+        tab["items"] = [it.model_dump(mode="json") for it in items]
+        tab["checkpoint"] = checkpoint.model_dump(mode="json")
+        tabs[idx] = tab
+        content["custom_tabs"] = tabs
+        cur.execute(
+            "UPDATE pb_planners SET content = %s::jsonb, updated_at = now() WHERE id = %s RETURNING *",
+            (json.dumps(content, default=str), planner_row["id"]),
+        )
+        updated = cur.fetchone()
+    return {
+        **updated,
+        "id": str(updated["id"]),
+        "student_id": str(updated["student_id"]),
+        "content": apply_live_date_statuses(updated["content"] or {}),
+        "review_summary": _compute_review_summary(updated["content"] or {}),
+    }
+
+
+@router.delete("/tabs/{tab_id}")
+def delete_custom_tab(
+    student_id: str,
+    tab_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    _assert_student_access(user, student_id)
+    with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id, content FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1", (student_id,))
+        planner_row = cur.fetchone()
+        if not planner_row:
+            raise HTTPException(status_code=404, detail="No planner found")
+        content = dict(planner_row["content"] or {})
+        content["custom_tabs"] = [t for t in (content.get("custom_tabs") or []) if t.get("id") != tab_id]
+        cur.execute(
+            "UPDATE pb_planners SET content = %s::jsonb, updated_at = now() WHERE id = %s RETURNING *",
+            (json.dumps(content, default=str), planner_row["id"]),
+        )
+        updated = cur.fetchone()
+    return {
+        **updated,
+        "id": str(updated["id"]),
+        "student_id": str(updated["student_id"]),
+        "content": apply_live_date_statuses(updated["content"] or {}),
+        "review_summary": _compute_review_summary(updated["content"] or {}),
+    }
+
+
+@admin_catalog_router.get("/usage/tavily")
+def admin_get_tavily_usage(user: AuthenticatedUser = Depends(get_current_user)):
+    """Show monthly Tavily credit consumption to admins with an 80% warning flag."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    from app.llm.planner_research import get_monthly_tavily_usage
+    with get_pool().connection() as conn:
+        return get_monthly_tavily_usage(conn)
+
+
 @router.patch("/pathways")
 def update_pathway_decisions(
     student_id: str,

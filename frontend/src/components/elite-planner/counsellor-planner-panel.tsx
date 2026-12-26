@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Download, Pencil } from "lucide-react";
 import { ElitePlanner } from "@/components/elite-planner/elite-planner";
 import { PlannerInlineEditor } from "@/components/elite-planner/planner-inline-editor";
+import { CustomTabsSection } from "@/components/elite-planner/custom-tabs-bar";
 import { Button } from "@/components/ui/button";
 import type { PlannerRecord } from "@/types/planner";
 
@@ -203,6 +204,12 @@ export function CounsellorPlannerPanel({
       )}
 
       <ElitePlanner planner={planner} />
+      <CustomTabsSection
+        token={token}
+        studentId={studentId}
+        customTabs={planner.content.custom_tabs || []}
+        onPlannerUpdated={(updated) => setPlanner(updated as PlannerRecord & { review_summary?: ReviewSummary })}
+      />
     </div>
   );
 }

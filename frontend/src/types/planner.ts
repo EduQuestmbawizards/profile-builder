@@ -63,14 +63,20 @@ export interface PlannerItemView {
   category: string;
   provider_type?: string | null;
   location?: string | null;
+  country_or_online?: string;
   eligibility: string;
+  age_grade_text?: string;
   opens_at?: string | null;
   deadline_at?: string | null;
   deadline_text: string;
   event_timeline: string;
   programme_dates: string;
   fees_text: string;
+  financial_aid?: string;
+  team_or_individual?: string;
+  how_to_apply?: string;
   why_it_matters: string;
+  why_it_fits?: string;
   fit_note: string;
   profile_value?: number | null;
   source_url?: string | null;
@@ -170,6 +176,24 @@ export interface PathwayDecisions {
   flagship: DecisionValue;
 }
 
+export interface CategoryCheckpoint {
+  category: string;
+  status: "pending" | "running" | "done" | "partial" | "paused";
+  tier_reached: number;
+  queries_tried: string[];
+  items_count: number;
+  paused_reason?: string | null;
+}
+
+export interface CustomTab {
+  id: string;
+  title: string;
+  topic: string;
+  columns: string[];
+  items: PlannerItemView[];
+  checkpoint?: CategoryCheckpoint | null;
+}
+
 export interface PlannerContent {
   student_first_name: string;
   student_class: string;
@@ -182,6 +206,9 @@ export interface PlannerContent {
   enrichment: PlannerItemView[];
   summer: PlannerItemView[];
   summer_timeline: TrackerRow[];
+  custom_tabs?: CustomTab[];
+  research_checkpoints?: Record<string, CategoryCheckpoint>;
+  subjects_needed?: { subject_or_test: string; target_region: string; requirement: string; source_url?: string }[];
   data_science: DataScienceTab;
   ai_ml: AiMlTab;
   flagship: FlagshipTab;

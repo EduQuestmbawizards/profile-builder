@@ -174,14 +174,20 @@ class PlannerItemView(BaseModel):
     category: str = "general"
     provider_type: str | None = None
     location: str | None = None
-    eligibility: str = "Not verified, check official page"
+    country_or_online: str = "Check official page"
+    eligibility: str = "Check official page"
+    age_grade_text: str = "Check official page"
     opens_at: str | None = None
     deadline_at: str | None = None
-    deadline_text: str = "Not verified, check official page"
-    event_timeline: str = "Not verified, check official page"
-    programme_dates: str = "Not verified, check official page"
-    fees_text: str = "Not verified, check official page"
+    deadline_text: str = "Check official page"
+    event_timeline: str = "Check official page"
+    programme_dates: str = "Check official page"
+    fees_text: str = "Check official page"
+    financial_aid: str = "Check official page"
+    team_or_individual: str = "Check official page"
+    how_to_apply: str = "Check official page"
     why_it_matters: str = ""
+    why_it_fits: str = ""
     fit_note: str = ""
     profile_value: int | None = Field(default=None, ge=1, le=5)
     source_url: str | None = None
@@ -281,6 +287,24 @@ class PathwayDecisions(BaseModel):
     flagship: DecisionValue = "Pending Decision"
 
 
+class CategoryCheckpoint(BaseModel):
+    category: str
+    status: Literal["pending", "running", "done", "partial", "paused"] = "pending"
+    tier_reached: int = 0
+    queries_tried: list[str] = Field(default_factory=list)
+    items_count: int = 0
+    paused_reason: str | None = None
+
+
+class CustomTab(BaseModel):
+    id: str
+    title: str
+    topic: str
+    columns: list[str] = Field(default_factory=list)
+    items: list[PlannerItemView] = Field(default_factory=list)
+    checkpoint: CategoryCheckpoint | None = None
+
+
 class PlannerContent(BaseModel):
     student_first_name: str
     student_class: str
@@ -293,6 +317,9 @@ class PlannerContent(BaseModel):
     enrichment: list[PlannerItemView] = Field(default_factory=list)
     summer: list[PlannerItemView] = Field(default_factory=list)
     summer_timeline: list[TrackerRow] = Field(default_factory=list)
+    custom_tabs: list[CustomTab] = Field(default_factory=list)
+    research_checkpoints: dict[str, CategoryCheckpoint] = Field(default_factory=dict)
+    subjects_needed: list[dict[str, str]] = Field(default_factory=list)
     data_science: DataScienceTab
     ai_ml: AiMlTab
     flagship: FlagshipTab
