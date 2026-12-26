@@ -95,7 +95,7 @@ def test_eligibility_matches_student_and_gender_unknown():
 
 
 def test_reset_and_reevaluate_auto_checked_preserves_admin_decisions(db_url: str, monkeypatch):
-    monkeypatch.setattr(pr, "reverify_catalog_rows", lambda conn, settings, limit=50, opp_year=2027: {"checked": 1, "updated": 1, "errors": []})
+    monkeypatch.setattr(pr, "reverify_catalog_rows", lambda conn, settings, limit=50, opp_year=2027, batch_size=5: {"checked": 1, "updated": 1, "llm_calls": 0, "paused": False, "paused_reason": None, "errors": []})
     with psycopg.connect(db_url, autocommit=True) as conn:
         conn.execute(
             """
@@ -205,3 +205,147 @@ def test_activity_tab_filters_school_geo_and_gender(monkeypatch):
     assert by_name["Texas Youth Basketball Cup"]["eligibility_status"] == "unknown"
     # Gender-specific rule with blank student gender downgraded -> unknown
     assert by_name["All India Girls Basketball Championship"]["eligibility_status"] == "unknown"
+
+
+def test_reverify_catalog_row_valid_quote_promotes_unknown_to_eligible(db_url: str, monkeypatch):
+    from datetime import date
+    from app.llm import dossier_researcher as dr
+
+    page_text = (
+        "Alpha Med Olympiad 2027. "
+        "Open to high school students in grades 9-12 worldwide, including India. "
+        "Final registration deadline is March 15, 2027."
+    )
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO pb_opportunity_catalog (
+                    kind, name, organizer, category, cycle_year, source_url, source_type,
+                    eligibility, deadline_at, deadline_text, verification_status, confirmed_fields
+                ) VALUES (
+                    'competition', 'Alpha Quote Olympiad', 'Alpha Quote Foundation', 'Medicine', 2027,
+                    'https://alphaquote.org/2027', 'official',
+                    'Grades 9-12 worldwide', '2027-03-15', 'March 15, 2027', 'unverified', '{}'
+                ) RETURNING id
+                """
+            )
+            row_id = str(cur.fetchone()[0])
+
+        monkeypatch.setattr(dr, "_safe_fetch_text", lambda url, _t: page_text)
+        monkeypatch.setattr(
+            pr,
+            "call_gemini_json",
+            lambda **_kw: {
+                "quotes": [
+                    {
+                        "id": row_id,
+                        "eligibility_quote": "Open to high school students in grades 9-12 worldwide, including India.",
+                        "deadline_quote": "Final registration deadline is March 15, 2027.",
+                    }
+                ]
+            },
+        )
+        res = pr.reverify_catalog_rows(conn, Settings(dev_api_mode="replay"), limit=5, opp_year=2027, batch_size=5)
+        assert res["checked"] == 1 and res["updated"] == 1
+        assert res["llm_calls"] == 1 and res["paused"] is False
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT verification_status, confirmed_fields, eligibility FROM pb_opportunity_catalog WHERE id = %s",
+                (row_id,),
+            )
+            vs, cf, elig = cur.fetchone()
+        assert vs == "auto_checked"
+        assert set(cf) == {"name", "cycle", "eligibility", "deadline"}
+
+        # Before quote confirmation, _verify_item_accuracy marks it unknown; after, eligible
+        before_view = pg._verify_item_accuracy(
+            PlannerItemView(
+                catalog_id=row_id,
+                kind="competition",
+                name="Alpha Quote Olympiad",
+                organizer="Alpha Quote Foundation",
+                source_url="https://alphaquote.org/2027",
+                eligibility=elig,
+                deadline_at="2027-03-15",
+                deadline_text="March 15, 2027",
+                confirmed_fields=[],
+            ),
+            date(2026, 12, 26),
+            opp_year=2027,
+        )
+        after_view = pg._verify_item_accuracy(
+            PlannerItemView(
+                catalog_id=row_id,
+                kind="competition",
+                name="Alpha Quote Olympiad",
+                organizer="Alpha Quote Foundation",
+                source_url="https://alphaquote.org/2027",
+                eligibility=elig,
+                deadline_at="2027-03-15",
+                deadline_text="March 15, 2027",
+                confirmed_fields=list(cf),
+            ),
+            date(2026, 12, 26),
+            opp_year=2027,
+        )
+        assert before_view.eligibility_status == "unknown"
+        assert after_view.eligibility_status == "eligible"
+
+
+def test_reverify_catalog_row_invented_quote_rejected_and_pauses_on_quota(db_url: str, monkeypatch):
+    from app.llm import dossier_researcher as dr
+
+    page_text = "Beta Quote Challenge 2027. Visit our official portal for details."
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO pb_opportunity_catalog (
+                    kind, name, organizer, category, cycle_year, source_url, source_type,
+                    eligibility, deadline_at, deadline_text, verification_status, confirmed_fields
+                ) VALUES (
+                    'competition', 'Beta Quote Challenge', 'Beta Quote Foundation', 'Science', 2027,
+                    'https://betaquote.org/2027', 'official',
+                    'Grades 9-12', '2027-04-20', 'April 20, 2027', 'unverified', '{}'
+                ) RETURNING id
+                """
+            )
+            row_id = str(cur.fetchone()[0])
+
+        monkeypatch.setattr(dr, "_safe_fetch_text", lambda url, _t: page_text)
+        monkeypatch.setattr(
+            pr,
+            "call_gemini_json",
+            lambda **_kw: {
+                "quotes": [
+                    {
+                        "id": row_id,
+                        "eligibility_quote": "Open to all high school students in grades 9-12 globally.",
+                        "deadline_quote": "Applications close on April 20, 2027.",
+                    }
+                ]
+            },
+        )
+        res = pr.reverify_catalog_rows(conn, Settings(dev_api_mode="replay"), limit=5, opp_year=2027, batch_size=5)
+        assert res["paused"] is False and res["llm_calls"] == 1
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT verification_status, confirmed_fields FROM pb_opportunity_catalog WHERE id = %s",
+                (row_id,),
+            )
+            vs, cf = cur.fetchone()
+        assert vs == "partially_confirmed"
+        assert "eligibility" not in cf
+        assert "deadline" not in cf
+
+        # Simulate 429 quota error -> pauses cleanly
+        def raise_429(**_kw):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
+
+        monkeypatch.setattr(pr, "call_gemini_json", raise_429)
+        res_paused = pr.reverify_catalog_rows(conn, Settings(dev_api_mode="replay"), limit=5, opp_year=2027, batch_size=5)
+        assert res_paused["paused"] is True
+        assert "quota" in (res_paused["paused_reason"] or "").lower()
