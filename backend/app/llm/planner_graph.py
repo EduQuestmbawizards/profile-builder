@@ -688,15 +688,24 @@ def _evaluate_official_confirmation(
 
 
 def _extract_catalog_candidates(*, kind: str, target_field: str, settings: Settings, country: str = "",
-                                year: int = 2027, max_official_lookups: int = 8, **kw: Any) -> list[dict[str, Any]]:
-    """Run a second, wider search round when the first one is thin."""
+                                year: int = 2027, max_official_lookups: int = 8,
+                                max_tavily_calls: int | None = None,
+                                strong_fallback_remaining: list[int] | None = None,
+                                **kw: Any) -> list[dict[str, Any]]:
+    """Run a second, wider search round when the first one is thin, obeying per-category Tavily budget."""
     found: dict[str, dict[str, Any]] = {}
+    tavily_remaining = [max_tavily_calls] if max_tavily_calls is not None else None
     for rnd in (1, 2):
+        if tavily_remaining is not None and tavily_remaining[0] <= 0:
+            break
         try:
             batch = _extract_once(
                 kind=kind, target_field=target_field, settings=settings,
                 queries_override=round_queries(kind, target_field, country, year) if rnd == 2 else None,
-                max_official_lookups=min(max_official_lookups, 8), **kw)
+                max_official_lookups=min(max_official_lookups, 8),
+                tavily_remaining=tavily_remaining,
+                strong_fallback_remaining=strong_fallback_remaining,
+                **kw)
         except Exception:
             if found:
                 break
@@ -717,6 +726,8 @@ def _extract_once(
     max_pages: int = 8,
     max_official_lookups: int = 8,
     queries_override: list[str] | None = None,
+    tavily_remaining: list[int] | None = None,
+    strong_fallback_remaining: list[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Two-stage discovery:
     Stage A: Discover candidate NAMES from search snippets & pages (listicles/blogs allowed ONLY for names).
@@ -750,6 +761,10 @@ def _extract_once(
     seen_urls: set[str] = set()
     q_list = queries if max_queries is None else queries[:max_queries]
     for q in q_list:
+        if tavily_remaining is not None and tavily_remaining[0] <= 0:
+            break
+        if tavily_remaining is not None:
+            tavily_remaining[0] -= 1
         try:
             for h in tavily_search(q, settings):
                 u = strip_tracking_params(h.get("url"))
@@ -807,6 +822,13 @@ def _extract_once(
             )
             items.extend(raw.get("items") or [])
         except Exception as exc:
+            can_fallback = strong_fallback_remaining is None or strong_fallback_remaining[0] > 0
+            if not can_fallback:
+                errors.append(exc)
+                logger.warning("Extraction batch failed (%s): %s; strong-model fallback cap (3) reached", kind, exc)
+                continue
+            if strong_fallback_remaining is not None:
+                strong_fallback_remaining[0] -= 1
             logger.warning("Extraction batch failed (%s): %s; retrying batch with strong model", kind, exc)
             try:
                 raw = call_gemini_json(
@@ -840,8 +862,10 @@ def _extract_once(
         if src and not _is_non_official_source(src) and src in fetched_official_cache:
             official_url = src
             official_text = fetched_official_cache[src]
-        elif official_lookups_done < max_official_lookups:
+        elif official_lookups_done < max_official_lookups and (tavily_remaining is None or tavily_remaining[0] > 0):
             official_lookups_done += 1
+            if tavily_remaining is not None:
+                tavily_remaining[0] -= 1
             try:
                 search_res = tavily_search(f'"{name}" official high school eligibility deadline', settings)
                 for r in search_res:
@@ -1243,6 +1267,8 @@ def run_planner_pipeline(
 
         tab_kind_map = {"competitions": "competition", "enrichment": "enrichment", "summer": "summer"}
         requested_kind = tab_kind_map.get(tab_only or "") if search_more else None
+        per_cat_tavily = max(6, int(getattr(settings, "max_tavily_calls_per_run", 100)) // 6)
+        strong_fallback_remaining = [3]  # Cap strong-model extraction fallback at 3 calls per run
         for kind in ("competition", "enrichment", "summer"):
             bucket = bucket_by_kind[kind]
             if requested_kind and kind != requested_kind:
@@ -1282,6 +1308,8 @@ def run_planner_pipeline(
                     max_queries=None,
                     max_pages=min(pages_budget, max_per_kind),
                     max_official_lookups=max_per_kind,
+                    max_tavily_calls=per_cat_tavily,
+                    strong_fallback_remaining=strong_fallback_remaining,
                 )
             except Exception as exc:
                 logger.warning("Gap research failed for %s: %s", kind, exc)

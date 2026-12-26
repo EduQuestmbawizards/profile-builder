@@ -164,3 +164,45 @@ def test_search_more_keeps_existing_rows_and_searches_again(monkeypatch):
     all_names = [it.name for grp in content.competitions.groups.values() for it in grp]
     assert "Existing Competition" in all_names
     assert "New Competition Found" in all_names
+
+
+def test_per_category_tavily_budget_and_strong_fallback_cap_of_3(monkeypatch):
+    from app.config import Settings
+    from app.llm import planner_graph as pg
+
+    tavily_calls = {"n": 0}
+    strong_calls = {"n": 0}
+
+    def fake_tavily(query, _s):
+        tavily_calls["n"] += 1
+        return [{"url": f"https://example{tavily_calls['n']}.org/item", "title": f"Item {tavily_calls['n']}", "content": "text"}]
+
+    def fake_fetch(url, _t):
+        return f"Page text for {url}"
+
+    def fake_llm(prefer_strong=False, **_kw):
+        if prefer_strong:
+            strong_calls["n"] += 1
+        raise RuntimeError("503 Service Unavailable")
+
+    monkeypatch.setattr(pg, "tavily_search", fake_tavily)
+    monkeypatch.setattr(pg, "_safe_fetch_text", fake_fetch)
+    monkeypatch.setattr(pg, "call_gemini_json", fake_llm)
+
+    # Even with 2 rounds and 5 queries each, hard cap of 4 Tavily calls holds
+    # AND strong-model fallback is capped at 3 calls total across batches
+    fallback_budget = [3]
+    try:
+        pg._extract_catalog_candidates(
+            kind="competition",
+            target_field="Finance",
+            settings=Settings(dev_api_mode="replay"),
+            max_tavily_calls=4,
+            max_pages=15,
+            strong_fallback_remaining=fallback_budget,
+        )
+    except RuntimeError:
+        pass
+    assert tavily_calls["n"] <= 4
+    assert strong_calls["n"] <= 3
+    assert fallback_budget[0] >= 0
