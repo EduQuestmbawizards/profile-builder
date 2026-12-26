@@ -121,6 +121,9 @@ def test_end_to_end_dossier_pipeline_fills_all_8_sections_with_expected_window_a
         headers=headers,
     )
 
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-fc-key")
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "firecrawl_api_key", "test-fc-key")
     monkeypatch.setattr("app.llm.dossier_researcher.is_safe_public_url", lambda u: True)
     monkeypatch.setattr("app.llm.memory_cache.get_embedding", lambda text, settings: [0.1] * EMBEDDING_DIMENSIONS)
 

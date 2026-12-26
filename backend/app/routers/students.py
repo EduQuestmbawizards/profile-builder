@@ -410,10 +410,27 @@ _VALID_SECTION_NAMES = frozenset(
         "profile_analysis",
         "competitions",
         "internships",
+        "internships_table",
         "summer_programs",
         "projects_and_research",
         "colleges",
+        "colleges_and_scholarships",
         "roadmap",
+        "focus_a",
+        "focus_b",
+        "focus_c",
+        "academic_roadmap_timeline",
+        "academic_strengths_narrative",
+        "extracurriculars_leadership",
+        "project_ideas",
+        "publicize_tips",
+        "research_topics",
+        "article_ideas",
+        "how_to_research",
+        "portfolio_links",
+        "beginner_courses",
+        "passion_projects",
+        "recommended_online_programs",
     }
 )
 
@@ -609,6 +626,26 @@ def generate_basic_report(
                                     resume_state = prev_row["section_statuses"]
                     except Exception:
                         resume_state = {}
+                elif mode == "section" and name:
+                    # Reuse existing field_overview/profile_analysis so single-section retry
+                    # only re-fetches and rebuilds the requested section without extra LLM calls.
+                    try:
+                        with pool.connection() as c:
+                            with c.cursor(row_factory=dict_row) as cur:
+                                cur.execute(
+                                    "SELECT sections FROM pb_reports WHERE student_id = %s ORDER BY version DESC LIMIT 1",
+                                    (student_id,),
+                                )
+                                prev_rep = cur.fetchone()
+                                if prev_rep and isinstance(prev_rep.get("sections"), dict):
+                                    s_prev = prev_rep["sections"]
+                                    if s_prev.get("field_overview") and s_prev.get("profile_analysis"):
+                                        resume_state["basic"] = {
+                                            "field_overview": s_prev["field_overview"],
+                                            "profile_analysis": s_prev["profile_analysis"],
+                                        }
+                    except Exception:
+                        pass
 
                 def _save_checkpoint(ckpt: dict[str, Any]) -> None:
                     try:
@@ -682,7 +719,21 @@ def generate_basic_report(
                         latest_row = cur.fetchone()
                 if latest_row and isinstance(latest_row.get("sections"), dict):
                     merged = dict(latest_row["sections"])
-                    merged[name] = sections_dict.get(name)
+                    v2_new = sections_dict.get("sections_v2") or {}
+                    v2_old = dict(merged.get("sections_v2") or {})
+                    if isinstance(v2_new, dict) and name in v2_new:
+                        v2_old[name] = v2_new[name]
+                        merged["sections_v2"] = v2_old
+                    v2_to_legacy = {
+                        "internships_table": "internships",
+                        "colleges_and_scholarships": "colleges",
+                        "summer_programs": "summer_programs",
+                        "competitions": "competitions",
+                        "research_topics": "projects_and_research",
+                    }
+                    legacy_key = v2_to_legacy.get(name, name)
+                    if legacy_key in sections_dict and sections_dict.get(legacy_key) is not None:
+                        merged[legacy_key] = sections_dict[legacy_key]
                     sections_dict = merged
 
             with pool.connection() as c:
@@ -813,6 +864,35 @@ def generate_basic_report(
                     )
             except Exception:
                 logger.warning("RAG chunk indexing skipped for report %s", report_row["id"])
+
+            try:
+                from app.llm.cds import add_for_student as _add_cds_for_student
+
+                college_names: list[str] = []
+                raw_colleges = list(sections_dict.get("colleges") or [])
+                v2_col = (
+                    (sections_dict.get("sections_v2") or {})
+                    .get("colleges_and_scholarships", {})
+                    .get("payload", {})
+                    .get("items")
+                )
+                if isinstance(v2_col, list):
+                    raw_colleges.extend(v2_col)
+                for c_item in raw_colleges:
+                    if isinstance(c_item, dict) and c_item.get("name"):
+                        nm = str(c_item["name"]).strip()
+                        if nm and nm not in college_names:
+                            college_names.append(nm)
+                cds_deadline = time.monotonic() + 25.0
+                for c_name in college_names[:5]:
+                    if time.monotonic() >= cds_deadline:
+                        break
+                    try:
+                        _add_cds_for_student(student_id, c_name, settings)
+                    except Exception:
+                        logger.warning("CDS fetch skipped for college %s", c_name)
+            except Exception:
+                logger.warning("CDS enrichment skipped for report %s", report_row["id"])
 
             report_payload = StudentReportSummaryResponse(**report_row).model_dump(mode="json")
             yield _sse_event({"type": "done", "report": report_payload})

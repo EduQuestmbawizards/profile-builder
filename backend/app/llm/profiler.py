@@ -126,6 +126,7 @@ def run_profiler(sanitized_payload: dict[str, Any], settings: Settings) -> Profi
         system_prompt=_PROFILER_SYSTEM_PROMPT,
         user_payload=sanitized_payload,
         settings=settings,
+        prefer_strong=True,
     )
     try:
         out = ProfilerOutput.model_validate(raw)

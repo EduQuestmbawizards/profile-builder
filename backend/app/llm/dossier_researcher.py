@@ -33,7 +33,7 @@ logger = logging.getLogger("pb.dossier_researcher")
 _NOT_FOUND = "Not found, check official page"
 _MAX_DOSSIERS_PER_SECTION = 3
 _MAX_FETCH_BYTES = 1_000_000
-_FIRECRAWL_SEM = threading.Semaphore(2)
+_FIRECRAWL_SEM = threading.Semaphore(1)
 
 _MONTH_NAMES = {
     "january": 1, "jan": 1,
@@ -534,12 +534,13 @@ def _research_one_tavily(
         if (settings.firecrawl_api_key or "").strip():
             try:
                 with _FIRECRAWL_SEM:
+                    time.sleep(0.35)
                     ok, md = firecrawl_scrape(u, settings, deadline_monotonic=deadline_monotonic)
                 if ok and md:
                     fetched_pages[u] = md
             except LLMError as exc:
-                if "429" in str(exc):
-                    logger.warning("Firecrawl 429 for %s; using Tavily snippet fallback", u)
+                if "429" in str(exc) or "402" in str(exc):
+                    logger.warning("Firecrawl %s for %s; using Tavily snippet fallback", str(exc), u)
                 else:
                     raise
 
@@ -804,7 +805,7 @@ def research_dossiers(
                 is_fatal_cfg = any(code in msg for code in ("401", "402", "403", "410")) or "replay" in low_msg or "missing" in low_msg
                 if is_fatal_cfg:
                     raise
-                if "call limit reached" in low_msg or "429" in msg:
+                if "call limit reached" in low_msg:
                     logger.warning("Research stopped early (%s); keeping %d verified dossiers", msg, len(results))
                     hit_budget_or_rate_limit = True
                     if not results:

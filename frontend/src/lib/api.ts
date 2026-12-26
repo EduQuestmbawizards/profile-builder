@@ -400,9 +400,11 @@ export interface StudentReportData {
 export async function generateBasicReportStream(
   accessToken: string,
   studentId: string,
-  onStep: (step: string) => void
+  onStep: (step: string) => void,
+  sectionName?: string
 ): Promise<StudentReportData> {
-  const res = await fetch(`${API_URL}/api/students/${studentId}/reports/generate`, {
+  const qs = sectionName ? `?mode=section&name=${encodeURIComponent(sectionName)}` : "";
+  const res = await fetch(`${API_URL}/api/students/${studentId}/reports/generate${qs}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,

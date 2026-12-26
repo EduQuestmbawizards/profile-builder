@@ -1,0 +1,6 @@
+BEGIN;
+
+DROP TABLE IF EXISTS pb_student_cds;
+DROP TABLE IF EXISTS pb_cds;
+
+COMMIT;

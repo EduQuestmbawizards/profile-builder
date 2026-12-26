@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
 from app.db import close_pool
-from app.routers import admin, auth, consent, counsellor, students
+from app.routers import admin, auth, cds, consent, counsellor, students
 
 
 def validate_startup_config(settings: Settings) -> None:
@@ -74,6 +74,8 @@ def create_app() -> FastAPI:
 
     app.include_router(admin.router)
     app.include_router(auth.router)
+    app.include_router(cds.router)
+    app.include_router(cds.admin_cds_router)
     app.include_router(consent.router)
     app.include_router(counsellor.router)
     app.include_router(students.router)

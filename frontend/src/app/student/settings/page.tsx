@@ -66,6 +66,7 @@ export default function StudentSettingsPage() {
         { label: "Overview", href: "/student" },
         { label: "Onboarding", href: "/student/onboarding" },
         { label: "Roadmap", href: "/student/roadmap" },
+        { label: "College data", href: "/student/cds" },
         { label: "Settings", href: "/student/settings", active: true },
       ]}
     >

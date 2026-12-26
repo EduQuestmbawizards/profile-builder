@@ -1,9 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Sparkles, RefreshCw, ClipboardList } from "lucide-react";
+import {
+  ClipboardList,
+  Compass,
+  Database,
+  FileDown,
+  LayoutDashboard,
+  List,
+  LogOut,
+  Maximize2,
+  Menu,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import {
   api,
@@ -15,10 +29,20 @@ import {
   StudentReportData,
   UserMe,
 } from "@/lib/api";
-import { AppShell } from "@/components/app-shell";
-import { ReportV2Viewer } from "@/components/report-v2/report-v2-viewer";
+import { ReportStudio } from "@/components/report-studio/report-studio";
+import { ReportPdfView } from "@/components/eduquest-report/report-pdf-view";
+import { buildOrderedSections } from "@/components/eduquest-report/report-utils";
+import { EduQuestLogo } from "@/components/eduquest-report/eduquest-parts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+
+const MENU_ITEMS = [
+  { label: "Overview", href: "/student", icon: LayoutDashboard, active: true },
+  { label: "Onboarding", href: "/student/onboarding", icon: ClipboardList, active: false },
+  { label: "Roadmap", href: "/student/roadmap", icon: Compass, active: false },
+  { label: "College data", href: "/student/cds", icon: Database, active: false },
+  { label: "Settings", href: "/student/settings", icon: Settings, active: false },
+];
 
 export default function StudentDashboardPage() {
   const router = useRouter();
@@ -27,10 +51,15 @@ export default function StudentDashboardPage() {
   const [profile, setProfile] = useState<StudentProfileData | null>(null);
   const [reports, setReports] = useState<StudentReportData[]>([]);
 
+  const [panelTab, setPanelTab] = useState<"index" | "menu">("index");
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [activeSecId, setActiveSecId] = useState<string>("cover");
+
   const [generating, setGenerating] = useState(false);
   const [liveStep, setLiveStep] = useState<string | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -63,15 +92,57 @@ export default function StudentDashboardPage() {
     load();
   }, [router]);
 
-  async function handleGenerate() {
+  const latestReport = reports[0] || null;
+
+  const isV2 = Boolean(
+    latestReport &&
+      (latestReport.sections?.schema_version === 2 || latestReport.sections?.sections_v2)
+  );
+
+  const orderedSections = useMemo(
+    () => (latestReport && isV2 ? buildOrderedSections(latestReport) : []),
+    [latestReport, isV2]
+  );
+
+  useEffect(() => {
+    if (orderedSections.length === 0) return;
+    setActiveSecId((cur) =>
+      orderedSections.some((s) => s.id === cur) ? cur : orderedSections[0].id
+    );
+    function onScroll() {
+      for (const entry of orderedSections) {
+        const el = document.getElementById(`sec-${entry.id}`);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top >= -40 && rect.top < 280) {
+          setActiveSecId(entry.id);
+          break;
+        }
+      }
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [orderedSections]);
+
+  function scrollToSection(id: string) {
+    setActiveSecId(id);
+    setMobileDrawerOpen(false);
+    const el = document.getElementById(`sec-${id}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function handleGenerate(sectionName?: string) {
     if (!token || !user) return;
     setGenerating(true);
     setGenError(null);
-    setLiveStep("Starting...");
+    setLiveStep(sectionName ? `Retrying ${sectionName.replace(/_/g, " ")}...` : "Starting...");
     try {
-      const report = await generateBasicReportStream(token, user.id, (step) => {
-        setLiveStep(step);
-      });
+      const report = await generateBasicReportStream(
+        token,
+        user.id,
+        (step) => setLiveStep(step),
+        sectionName
+      );
       const updatedReports = await studentApi.listReports(token, user.id);
       setReports(updatedReports.length > 0 ? updatedReports : [report]);
       setLiveStep(null);
@@ -83,9 +154,15 @@ export default function StudentDashboardPage() {
     }
   }
 
+  async function handleSignOut() {
+    const supabase = createSupabaseBrowserClient();
+    await supabase.auth.signOut();
+    router.replace("/login");
+  }
+
   if (error) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <Card className="max-w-md w-full">
           <CardHeader>
             <CardTitle>Unable to load</CardTitle>
@@ -98,311 +175,315 @@ export default function StudentDashboardPage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center text-sm text-slate-500">
         Loading student workspace...
       </div>
     );
   }
 
-  const latestReport = reports[0] || null;
-  const overview = latestReport?.sections?.field_overview;
-  const analysis = latestReport?.sections?.profile_analysis;
-  const opportunitySections = [
-    { key: "competitions", title: "Competitions", items: latestReport?.sections?.competitions || [] },
-    { key: "internships", title: "Internships", items: latestReport?.sections?.internships || [] },
-    {
-      key: "summer_programs",
-      title: "Summer Programs & Online Courses",
-      items: latestReport?.sections?.summer_programs || [],
-    },
-    {
-      key: "projects_and_research",
-      title: "Projects & Research (Where to Publish)",
-      items: latestReport?.sections?.projects_and_research || [],
-    },
-  ];
-  const colleges = latestReport?.sections?.colleges || [];
-  const roadmap = latestReport?.sections?.roadmap || [];
-
-  return (
-    <AppShell
-      user={user}
-      navItems={[
-        { label: "Overview", href: "/student", active: true },
-        { label: "Onboarding", href: "/student/onboarding" },
-        { label: "Roadmap", href: "/student/roadmap" },
-        { label: "Settings", href: "/student/settings" },
-      ]}
-    >
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Welcome, {user.name}</h1>
-            <p className="text-sm text-slate-600 mt-1">
-              {user.counsellor_name
-                ? `Counsellor-managed account (assigned to ${user.counsellor_name})`
-                : "Independent student account"}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href="/student/onboarding">
-              <Button variant="outline">
-                <ClipboardList className="h-4 w-4" />
-                {profile?.board ? "Edit Onboarding" : "Start Onboarding"}
-              </Button>
-            </Link>
-            <Button onClick={handleGenerate} disabled={generating}>
-              <Sparkles className="h-4 w-4" />
-              {generating ? "Generating..." : "Generate Report"}
-            </Button>
-            {latestReport && token && (
-              <Button
-                variant="outline"
-                onClick={() => downloadReportPdf(token, user.id, latestReport.id).catch((e) => setGenError(e.message))}
-              >
-                Export PDF
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {generating && liveStep && (
-          <Card className="border-slate-300 bg-white">
-            <CardContent className="py-4 flex items-center gap-3 text-sm text-slate-700">
-              <span className="h-2.5 w-2.5 rounded-full bg-slate-900 animate-pulse" />
-              <span>
-                <strong>Agent step:</strong> {liveStep}
-              </span>
-            </CardContent>
-          </Card>
-        )}
-
-        {genError && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 flex items-center justify-between gap-4">
-            <p className="text-sm text-red-700">{genError}</p>
-            <Button variant="outline" size="sm" onClick={handleGenerate} disabled={generating}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry
-            </Button>
-          </div>
-        )}
-
-        {!latestReport ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>No Report Yet</CardTitle>
-              <CardDescription>
-                Complete your onboarding profile and click &ldquo;Generate Basic Report&rdquo; to
-                create your Field Overview and Profile Analysis.
-              </CardDescription>
-            </CardHeader>
-          </Card>
-        ) : user.counsellor_id && latestReport.status === "draft" ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>Report Awaiting Counsellor Review</CardTitle>
-              <CardDescription>
-                Your report has been generated and is currently in draft pending review by{" "}
-                {user.counsellor_name || "your counsellor"}.
-              </CardDescription>
-            </CardHeader>
-          </Card>
-        ) : latestReport.sections?.schema_version === 2 || latestReport.sections?.sections_v2 ? (
-          <ReportV2Viewer
-            report={latestReport}
-            accessToken={token || ""}
-            studentId={user.id}
-            isGenerating={generating}
-            onRegenerateSection={() => handleGenerate()}
-          />
-        ) : (
-          <div className="space-y-6">
-            {overview && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>{overview.title || "Field Overview"}</CardTitle>
-                  <CardDescription>Version {latestReport.version}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm text-slate-700">
-                  <div>
-                    <h4 className="font-semibold text-slate-900 mb-1">Theory &amp; Foundations</h4>
-                    <p>{overview.theory}</p>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-slate-900 mb-1">Scope</h4>
-                    <p>{overview.scope}</p>
-                  </div>
-                  {overview.careers && overview.careers.length > 0 && (
-                    <div>
-                      <h4 className="font-semibold text-slate-900 mb-1">Career Paths</h4>
-                      <ul className="list-disc pl-5 space-y-1">
-                        {overview.careers.map((c, idx) => (
-                          <li key={idx}>{c}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            )}
-
-            {analysis && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>{analysis.title || "Profile Analysis"}</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm text-slate-700">
-                  {analysis.summary && <p>{analysis.summary}</p>}
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div>
-                      <h4 className="font-semibold text-slate-900 mb-1">Strengths</h4>
-                      <ul className="list-disc pl-5 space-y-1">
-                        {(analysis.strengths || []).map((s, idx) => (
-                          <li key={idx}>{s}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <h4 className="font-semibold text-slate-900 mb-1">Gaps to Address</h4>
-                      <ul className="list-disc pl-5 space-y-1">
-                        {(analysis.gaps || []).map((g, idx) => (
-                          <li key={idx}>{g}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {opportunitySections.map((sec) => (
-              <Card key={sec.key}>
-                <CardHeader>
-                  <CardTitle>{sec.title}</CardTitle>
-                </CardHeader>
-                <CardContent className="text-sm text-slate-700">
-                  {sec.items.length === 0 ? (
-                    <p className="text-slate-500">No verified opportunities found for this section yet.</p>
-                  ) : (
-                    <div className="space-y-4">
-                      {sec.items.map((item, idx) => (
-                        <div key={idx} className="rounded-lg border border-slate-200 p-4 space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h4 className="font-semibold text-slate-900">{item.name}</h4>
-                            <span className="text-xs text-slate-500">
-                              Verified on {item.verified_on}
-                            </span>
-                          </div>
-                          {item.summary && <p>{item.summary}</p>}
-                          <p className="text-xs text-slate-600">
-                            <strong>Deadline:</strong> {item.deadline} · <strong>Fee:</strong> {item.fee} ·{" "}
-                            <strong>Eligibility:</strong> {item.eligibility}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-3 pt-1">
-                            {item.source_url.startsWith("https://") && (
-                              <a
-                                href={item.source_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-block text-xs font-medium text-slate-900 underline"
-                              >
-                                Official source
-                              </a>
-                            )}
-                            {latestReport && (
-                              <Link
-                                href={`/student/items?reportId=${encodeURIComponent(latestReport.id)}&category=${encodeURIComponent(sec.key)}&index=${idx}`}
-                                className="inline-block text-xs font-medium text-blue-700 underline"
-                              >
-                                Details & Ask AI
-                              </Link>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Colleges &amp; Scholarships</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-slate-700">
-                {colleges.length === 0 ? (
-                  <p className="text-slate-500">No verified college recommendations yet.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {colleges.map((c, idx) => (
-                      <div key={idx} className="rounded-lg border border-slate-200 p-4 space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-900">
-                            {c.name}{" "}
-                            <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs uppercase text-slate-700">
-                              {c.tier}
-                            </span>
-                          </span>
-                          <span className="text-xs text-slate-500">Verified on {c.verified_on}</span>
-                        </div>
-                        {c.notes && <p>{c.notes}</p>}
-                        {c.scholarships.length > 0 && (
-                          <p className="text-xs text-slate-600">
-                            <strong>Scholarships:</strong> {c.scholarships.join(", ")}
-                          </p>
-                        )}
-                        {c.source_url.startsWith("https://") && (
-                          <a
-                            href={c.source_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block text-xs font-medium text-slate-900 underline"
-                          >
-                            Official source
-                          </a>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Roadmap</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-slate-700">
-                {roadmap.length === 0 ? (
-                  <p className="text-slate-500">No roadmap steps generated yet.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {roadmap.map((r, idx) => (
-                      <div key={idx} className="rounded-lg border border-slate-200 p-4 space-y-1">
-                        <p className="font-semibold text-slate-900">
-                          {r.month}: {r.step}
-                        </p>
-                        <p>{r.how_to_achieve}</p>
-                        {r.source_url && r.source_url.startsWith("https://") && (
-                          <a
-                            href={r.source_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block text-xs font-medium text-slate-900 underline"
-                          >
-                            Source (Verified on {r.verified_on})
-                          </a>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
+  const sidebarInner = (isMobile: boolean) => (
+    <div className="flex h-full flex-col">
+      {/* Brand top */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 shrink-0">
+        <Link href="/" className="hover:opacity-90">
+          <EduQuestLogo />
+        </Link>
+        {isMobile && (
+          <button
+            type="button"
+            onClick={() => setMobileDrawerOpen(false)}
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+            aria-label="Close panel"
+          >
+            <X className="h-5 w-5" />
+          </button>
         )}
       </div>
-    </AppShell>
+
+      {/* Two tabs ONLY: Index (default) and Menu */}
+      <div
+        role="tablist"
+        aria-label="Panel tabs"
+        className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 p-1.5 gap-1 shrink-0"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={panelTab === "index"}
+          onClick={() => setPanelTab("index")}
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
+            panelTab === "index"
+              ? "bg-white text-blue-700 shadow-sm ring-1 ring-slate-200"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <List className="h-3.5 w-3.5" />
+          Index
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={panelTab === "menu"}
+          onClick={() => setPanelTab("menu")}
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
+            panelTab === "menu"
+              ? "bg-white text-blue-700 shadow-sm ring-1 ring-slate-200"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <Menu className="h-3.5 w-3.5" />
+          Menu
+        </button>
+      </div>
+
+      {/* Active tab content — NEVER both at once */}
+      <div className="flex-1 overflow-y-auto p-3">
+        {panelTab === "index" ? (
+          orderedSections.length === 0 ? (
+            <p className="px-2 py-6 text-xs text-slate-500 text-center">
+              Generate a report to browse sections here.
+            </p>
+          ) : (
+            <nav aria-label="Report index" className="space-y-0.5">
+              {orderedSections.map((entry) => {
+                const active = activeSecId === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => scrollToSection(entry.id)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                      active
+                        ? "bg-blue-50 text-blue-800 font-semibold border-l-2 border-blue-600"
+                        : "text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <span className="min-w-[18px] text-[11px] font-mono text-slate-400">
+                      {entry.number || "—"}
+                    </span>
+                    <span className="truncate">{entry.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )
+        ) : (
+          <nav aria-label="Workspace menu" className="space-y-1">
+            {MENU_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                    item.active
+                      ? "bg-blue-50 text-blue-800 ring-1 ring-inset ring-blue-100"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+            <div className="pt-4 mt-4 border-t border-slate-200 px-1 space-y-2">
+              <div className="px-2">
+                <p className="text-xs font-semibold text-slate-900 truncate">{user.name}</p>
+                <p className="text-[11px] text-slate-500 capitalize">{user.role}</p>
+              </div>
+              <Button variant="outline" size="sm" className="w-full" onClick={handleSignOut}>
+                <LogOut className="h-3.5 w-3.5" />
+                Sign out
+              </Button>
+            </div>
+          </nav>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#e2e8f0]/70 flex">
+      {/* Desktop single left panel: 20% width, min 220px, sticky, full height, own scroll */}
+      <aside className="no-print hidden md:block w-[20%] min-w-[220px] max-w-[300px] sticky top-0 h-screen bg-white border-r border-slate-300 shrink-0">
+        {sidebarInner(false)}
+      </aside>
+
+      {/* Mobile slide-over drawer (<768px) */}
+      {mobileDrawerOpen && (
+        <div className="no-print fixed inset-0 z-50 md:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px]"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-white shadow-2xl border-r border-slate-200">
+            {sidebarInner(true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Right 80% report column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Compact header buttons above report */}
+        <header className="no-print sticky top-0 z-20 border-b border-slate-300 bg-white/95 backdrop-blur px-4 py-3 sm:px-6">
+          <div className="mx-auto max-w-[900px] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                aria-label="Open index and menu"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate">{user.name}</p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {user.counsellor_name
+                    ? `Counsellor: ${user.counsellor_name}`
+                    : "EduQuest Profile Report"}
+                  {latestReport ? ` · v${latestReport.version}` : ""}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/student/onboarding">
+                <Button variant="outline" size="sm">
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  Edit onboarding
+                </Button>
+              </Link>
+              <Button size="sm" onClick={() => handleGenerate()} disabled={generating}>
+                <Sparkles className="h-3.5 w-3.5" />
+                {generating ? "Generating..." : "Generate report"}
+              </Button>
+              {latestReport && isV2 && (
+                <Button variant="secondary" size="sm" onClick={() => setStudioOpen(true)}>
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  Report studio
+                </Button>
+              )}
+              {latestReport && token && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    downloadReportPdf(token, user.id, latestReport.id).catch(() =>
+                      window.print()
+                    )
+                  }
+                >
+                  <FileDown className="h-3.5 w-3.5" />
+                  Export PDF
+                </Button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Report canvas */}
+        <main className="flex-1 px-3 py-6 sm:px-6 sm:py-8 print:p-0">
+          <div className="mx-auto max-w-[900px] space-y-5">
+            {generating && liveStep && (
+              <div className="no-print rounded-xl border border-blue-200 bg-white px-4 py-3 flex items-center gap-3 text-sm text-slate-800 shadow-sm">
+                <span className="h-2.5 w-2.5 rounded-full bg-blue-600 animate-pulse" />
+                <span>
+                  <strong>Working:</strong> {liveStep}
+                </span>
+              </div>
+            )}
+
+            {genError && (
+              <div className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex items-center justify-between gap-4">
+                <p className="text-sm text-red-700">{genError}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleGenerate()}
+                  disabled={generating}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            )}
+
+            {!latestReport ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>No Report Yet</CardTitle>
+                  <CardDescription>
+                    Complete your onboarding profile and click &ldquo;Generate report&rdquo; to
+                    build your personalised EduQuest Profile Building Guide.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Link href="/student/onboarding">
+                    <Button>
+                      <ClipboardList className="h-4 w-4" />
+                      {profile?.board ? "Edit onboarding" : "Start onboarding"}
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
+            ) : user.counsellor_id && latestReport.status === "draft" ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Report Awaiting Counsellor Review</CardTitle>
+                  <CardDescription>
+                    Your report is in draft pending review by{" "}
+                    {user.counsellor_name || "your counsellor"}.
+                  </CardDescription>
+                </CardHeader>
+              </Card>
+            ) : isV2 ? (
+              <>
+                {studioOpen && token && (
+                  <div className="no-print">
+                    <ReportStudio
+                      report={latestReport}
+                      studentName={user.name}
+                      accessToken={token}
+                      studentId={user.id}
+                      isGenerating={generating}
+                      liveStep={liveStep}
+                      onBack={() => setStudioOpen(false)}
+                      onSwitchClassic={() => setStudioOpen(false)}
+                      onGenerate={(secId) => handleGenerate(secId)}
+                      onDownloadServerPdf={() =>
+                        downloadReportPdf(token, user.id, latestReport.id).catch(() =>
+                          window.print()
+                        )
+                      }
+                    />
+                  </div>
+                )}
+                <ReportPdfView
+                  report={latestReport}
+                  profile={profile}
+                  studentName={user.name}
+                  sections={orderedSections}
+                  accessToken={token || ""}
+                  studentId={user.id}
+                  isGenerating={generating}
+                  onRegenerateSection={(secId) => handleGenerate(secId)}
+                />
+              </>
+            ) : (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Legacy Report (Version {latestReport.version})</CardTitle>
+                  <CardDescription>
+                    Click &ldquo;Generate report&rdquo; above to upgrade to the EduQuest PDF format.
+                  </CardDescription>
+                </CardHeader>
+              </Card>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
   );
 }

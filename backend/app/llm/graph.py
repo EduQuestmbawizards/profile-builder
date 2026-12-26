@@ -174,11 +174,40 @@ def run_phase3_langgraph(
             "portfolio_resources",
             "recommended_online_programs",
         ]
-        cats: list[ResearchCategory] = (
-            [section_only]  # type: ignore[list-item]
-            if section_only in all_cats
-            else all_cats
-        )
+        v2_to_cat: dict[str, ResearchCategory] = {
+            "internships_table": "internships",
+            "beginner_courses": "online_courses",
+            "portfolio_links": "portfolio_resources",
+            "colleges_and_scholarships": "colleges",
+            "publicize_tips": "journals_and_platforms",
+            "research_topics": "projects_and_research",
+            "article_ideas": "journals_and_platforms",
+            "how_to_research": "journals_and_platforms",
+            "summer_programs": "summer_programs",
+            "competitions": "competitions",
+            "recommended_online_programs": "recommended_online_programs",
+        }
+        p_only_sections = {
+            "focus_a",
+            "focus_b",
+            "focus_c",
+            "academic_strengths_narrative",
+            "extracurriculars_leadership",
+            "project_ideas",
+            "passion_projects",
+            "academic_roadmap_timeline",
+        }
+        if section_only in all_cats:
+            cats = [section_only]  # type: ignore[list-item]
+        elif section_only in v2_to_cat:
+            cats = [v2_to_cat[section_only]]
+        elif section_only in p_only_sections:
+            cats = []
+        else:
+            cats = all_cats
+
+        if not cats:
+            return {"verified_opportunities": []}
 
         conn_factory = None
         curated_cands: dict[str, list[str]] | None = None
@@ -274,27 +303,54 @@ def run_phase3_langgraph(
                 "verified_opportunities": [v.model_dump() for v in verified],
             },
             settings=settings,
+            prefer_strong=True,
         )
 
         # Enforce that every college & roadmap URL actually exists in verified_opportunities
+        def _norm_url(u: str) -> str:
+            return u.strip().rstrip("/").lower()
+
+        verified_by_norm_url = {_norm_url(k): v for k, v in verified_by_url.items()}
         colleges: list[CollegeRecommendation] = []
+        seen_college_urls: set[str] = set()
         for c in synth_raw.get("colleges", []):
             if not isinstance(c, dict):
                 continue
             src = str(c.get("source_url") or "").strip()
-            if src not in verified_by_url:
+            matched_v = verified_by_url.get(src) or verified_by_norm_url.get(_norm_url(src))
+            if matched_v is None:
                 continue
+            norm_k = _norm_url(matched_v.source_url)
+            if norm_k in seen_college_urls:
+                continue
+            seen_college_urls.add(norm_k)
             tier = str(c.get("tier") or "target").strip().lower()
             if tier not in ("dream", "target", "safe"):
                 tier = "target"
             colleges.append(
                 CollegeRecommendation(
                     tier=tier,
-                    name=str(c.get("name") or verified_by_url[src].name).strip(),
+                    name=str(c.get("name") or matched_v.name).strip(),
                     scholarships=[str(s).strip() for s in (c.get("scholarships") or []) if str(s).strip()],
-                    source_url=src,
-                    verified_on=verified_by_url[src].verified_on,
+                    source_url=matched_v.source_url,
+                    verified_on=matched_v.verified_on,
                     notes=str(c.get("notes") or "").strip(),
+                )
+            )
+        # Never leave Section 25 empty when verified college dossiers exist
+        for cv in by_cat.get("colleges", []):
+            norm_k = _norm_url(cv.source_url)
+            if norm_k in seen_college_urls:
+                continue
+            seen_college_urls.add(norm_k)
+            colleges.append(
+                CollegeRecommendation(
+                    tier="target",
+                    name=cv.name,
+                    scholarships=[],
+                    source_url=cv.source_url,
+                    verified_on=cv.verified_on,
+                    notes=cv.details or cv.relevance_reason or "",
                 )
             )
 

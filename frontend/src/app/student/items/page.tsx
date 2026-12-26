@@ -131,6 +131,8 @@ function ItemDetailInner() {
         { label: "Overview", href: "/student" },
         { label: "Onboarding", href: "/student/onboarding" },
         { label: "Roadmap", href: "/student/roadmap" },
+        { label: "College data", href: "/student/cds" },
+        { label: "Settings", href: "/student/settings" },
       ]}
     >
       <div className="space-y-6">

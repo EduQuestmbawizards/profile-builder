@@ -97,7 +97,8 @@ export default function AdminContentPage() {
       user={user}
       navItems={[
         { label: "Admin Dashboard", href: "/admin" },
-        { label: "Report v2 Content", href: "/admin/content" },
+        { label: "Report v2 Content", href: "/admin/content", active: true },
+        { label: "CDS Library", href: "/admin/cds" },
       ]}
     >
       <div className="space-y-6">

@@ -122,7 +122,14 @@ export default function AdminDashboardPage() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <AppShell user={user} navItems={[{ label: "Overview & Users", href: "/admin", active: true }]}>
+    <AppShell
+      user={user}
+      navItems={[
+        { label: "Overview & Users", href: "/admin", active: true },
+        { label: "Report v2 Content", href: "/admin/content" },
+        { label: "CDS Library", href: "/admin/cds" },
+      ]}
+    >
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Admin Dashboard</h1>

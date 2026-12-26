@@ -14,6 +14,7 @@ import {
   UserMe,
 } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
+import { CdsPanel } from "@/components/cds-panel";
 import { ReportV2Viewer } from "@/components/report-v2/report-v2-viewer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -317,6 +318,27 @@ export default function CounsellorStudentDetailPage({
                 ))}
               </div>
             )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Common Data Set</CardTitle>
+            <CardDescription>
+              Admissions numbers and C7 evaluation factors from official college Common Data Sets.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CdsPanel
+              token={token}
+              studentId={studentId}
+              canUpload={true}
+              suggestions={
+                (latestReport?.sections?.colleges || [])
+                  .map((c) => String(c?.name || "").trim())
+                  .filter(Boolean)
+              }
+            />
           </CardContent>
         </Card>
 

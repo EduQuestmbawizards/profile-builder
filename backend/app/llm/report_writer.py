@@ -72,6 +72,7 @@ def run_basic_report_writer(
         system_prompt=_FIELD_OVERVIEW_PROMPT,
         user_payload=writer_input,
         settings=settings,
+        prefer_strong=True,
     )
 
     if on_step:
@@ -80,6 +81,7 @@ def run_basic_report_writer(
         system_prompt=_PROFILE_ANALYSIS_PROMPT,
         user_payload=writer_input,
         settings=settings,
+        prefer_strong=True,
     )
 
     try:

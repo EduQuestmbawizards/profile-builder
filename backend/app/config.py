@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     research_approach: str = "tavily"  # grounded | tavily
     gemini_api_key: str = ""
     gemini_model: str = ""
+    gemini_strong_model: str = ""
+    gemini_embedding_model: str = ""
     openai_api_key: str = ""
     openai_model: str = ""
     openai_embedding_model: str = ""

@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { GraduationCap } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { api, getDestinationForUser } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -71,15 +70,21 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <Card className="w-full max-w-lg">
-        <CardHeader>
-          <Link href="/" className="flex items-center gap-2 text-sm font-medium text-slate-600 mb-2">
-            <GraduationCap className="h-4 w-4" />
-            <span>AI Profile Builder</span>
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 via-[#f8fafc] to-blue-50/40 flex items-center justify-center p-4 py-10">
+      <Card className="w-full max-w-lg border-slate-200/90 shadow-lg shadow-slate-900/5">
+        <CardHeader className="space-y-3 pb-4">
+          <Link href="/" className="inline-flex items-center w-fit">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/eduquest-logo.png"
+              alt="EduQuest — Reimagining Education"
+              className="h-11 w-auto object-contain"
+            />
           </Link>
-          <CardTitle>Create your account</CardTitle>
-          <CardDescription>Choose your role to get started.</CardDescription>
+          <div>
+            <CardTitle className="text-xl">Create your account</CardTitle>
+            <CardDescription className="mt-1">Choose your role to get started.</CardDescription>
+          </div>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">

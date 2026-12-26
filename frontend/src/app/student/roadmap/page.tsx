@@ -97,6 +97,8 @@ export default function StudentRoadmapPage() {
         { label: "Overview", href: "/student" },
         { label: "Onboarding", href: "/student/onboarding" },
         { label: "Roadmap", href: "/student/roadmap", active: true },
+        { label: "College data", href: "/student/cds" },
+        { label: "Settings", href: "/student/settings" },
       ]}
     >
       <div className="space-y-6">

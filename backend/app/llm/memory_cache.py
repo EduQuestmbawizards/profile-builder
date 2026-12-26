@@ -92,7 +92,47 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def get_embedding(text: str, settings: Settings) -> list[float]:
-    """Generate a 1536-dim embedding using OPENAI_EMBEDDING_MODEL from env (with record/replay)."""
+    """Generate a 1536-dim embedding using configured provider from env (with record/replay)."""
+    provider = (settings.llm_provider or "openai").strip().lower()
+    use_gemini = provider == "gemini" and bool((settings.gemini_embedding_model or "").strip())
+
+    if use_gemini:
+        model = settings.gemini_embedding_model.strip()
+        model_ref = model if model.startswith("models/") else f"models/{model}"
+
+        def _live_gemini() -> list[float]:
+            if not settings.gemini_api_key:
+                raise LLMError("GEMINI_API_KEY is not configured")
+            res = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/{model_ref}:embedContent",
+                headers={
+                    "x-goog-api-key": settings.gemini_api_key,
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model_ref,
+                    "content": {"parts": [{"text": text}]},
+                    "outputDimensionality": EMBEDDING_DIMENSIONS,
+                },
+                timeout=float(settings.llm_timeout_seconds),
+                follow_redirects=False,
+            )
+            res.raise_for_status()
+            vec = [float(v) for v in res.json()["embedding"]["values"]]
+            if len(vec) != EMBEDDING_DIMENSIONS:
+                raise LLMError(
+                    f"Embedding dimension mismatch: expected {EMBEDDING_DIMENSIONS}, got {len(vec)}"
+                )
+            return vec
+
+        return record_or_replay(
+            kind="embedding",
+            request_spec={"provider": "gemini", "model": model_ref, "text": text},
+            settings=settings,
+            live_fn=_live_gemini,
+            on_missing_error=LLMError,
+        )
+
     model = (settings.openai_embedding_model or "").strip()
     if not model:
         raise LLMError("OPENAI_EMBEDDING_MODEL is not configured")

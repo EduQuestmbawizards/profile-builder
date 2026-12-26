@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { AskAIButton, AskAIDrawer, AskAIScope } from "./ask-ai-drawer";
 import { DeadlineBadge, SourceLink, VerifiedBadge } from "./badges";
+import { CdsPanel } from "@/components/cds-panel";
 import { TimelineMilestone, TimelineView } from "./timeline-view";
 import { TriangleApproach } from "./triangle-approach";
 
@@ -29,6 +30,32 @@ interface VerifiedItem {
   budget_fit?: string;
 }
 
+const HIDDEN_REPORT_KEYS = new Set(["profile_link", "why_you", "assumed", "_failed", "_error"]);
+
+const FRIENDLY_LABELS: Record<string, string> = {
+  a1_early_preview: "Early Preview of College Applications",
+  a2_solidify_extracurricular: "Solidifying Current Extracurriculars",
+  a3_new_verticals: "Creating New Verticals",
+  b1_sat_act_primer: "SAT / ACT Preparation Primer",
+  b2_ap_or_equivalent: "AP & Equivalent Rigour",
+  b3_extracurricular_binder: "Extracurricular Binder",
+  c1_focusing_grades: "Focusing on School Grades",
+  c2_external_academic_growth: "External Academic Growth",
+  c3_high_school_transition: "High-School Transition",
+  rigor_expectation: "Coursework Rigour Expectations",
+  olympiads_guidance: "Olympiads & Competitions Guidance",
+  testing_guidance: "Standardized Testing Guidance",
+  school_initiatives: "School Leadership Initiatives",
+  club_and_simulation_ideas: "Club & Simulation Ideas",
+  tutoring_and_service_ideas: "Community & Service Ideas",
+};
+
+function formatFriendlyLabel(rawKey: string): string {
+  if (FRIENDLY_LABELS[rawKey]) return FRIENDLY_LABELS[rawKey];
+  const cleaned = rawKey.replace(/^[a-c]\d+_/i, "").replace(/_/g, " ").trim();
+  return cleaned.replace(/\b\w/g, (m) => m.toUpperCase());
+}
+
 function formatDisplayValue(val: unknown): string {
   if (val === null || val === undefined) return "";
   if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
@@ -39,8 +66,8 @@ function formatDisplayValue(val: unknown): string {
   }
   if (typeof val === "object") {
     return Object.entries(val as Record<string, unknown>)
-      .filter(([, v]) => v !== null && v !== undefined && v !== "")
-      .map(([k, v]) => `${k.replace(/_/g, " ")}: ${formatDisplayValue(v)}`)
+      .filter(([k, v]) => !HIDDEN_REPORT_KEYS.has(k) && v !== null && v !== undefined && v !== "")
+      .map(([k, v]) => `${formatFriendlyLabel(k)}: ${formatDisplayValue(v)}`)
       .join(" · ");
   }
   return String(val);
@@ -76,6 +103,22 @@ export function ReportV2Viewer({
       }),
     [order, sectionsMap, isCounsellor]
   );
+
+  const collegeNamesFromReport = useMemo(() => {
+    const names: string[] = [];
+    const colPayload = sectionsMap.colleges_and_scholarships?.payload as
+      | { items?: { name?: string }[] }
+      | undefined;
+    for (const item of colPayload?.items || []) {
+      const nm = String(item?.name || "").trim();
+      if (nm && !names.includes(nm)) names.push(nm);
+    }
+    for (const c of report.sections.colleges || []) {
+      const nm = String(c?.name || "").trim();
+      if (nm && !names.includes(nm)) names.push(nm);
+    }
+    return names;
+  }, [sectionsMap, report.sections.colleges]);
 
   const [activeSec, setActiveSec] = useState<string>(visibleOrder[0] || "cover");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -344,9 +387,18 @@ export function ReportV2Viewer({
     if (Array.isArray(p.rows)) {
       const rows = p.rows as Record<string, unknown>[];
       if (rows.length === 0) {
-        return <p className="text-sm text-slate-500">No ideas generated for this section yet.</p>;
+        return (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-sm text-slate-600 flex items-center justify-between gap-3">
+            <span>No ideas generated for this section yet.</span>
+            {onRegenerateSection && (
+              <Button size="sm" variant="outline" onClick={() => onRegenerateSection(sec.section_id)} disabled={isGenerating}>
+                <RefreshCw className="h-3.5 w-3.5 mr-1" /> Try again
+              </Button>
+            )}
+          </div>
+        );
       }
-      const cols = Object.keys(rows[0]);
+      const cols = Object.keys(rows[0]).filter((c) => !HIDDEN_REPORT_KEYS.has(c));
       return (
         <div className="overflow-x-auto rounded-lg border border-slate-200">
           <table className="w-full text-left text-xs">
@@ -354,7 +406,7 @@ export function ReportV2Viewer({
               <tr>
                 {cols.map((c) => (
                   <th key={c} className="p-2.5 font-semibold text-slate-700">
-                    {c.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase())}
+                    {formatFriendlyLabel(c)}
                   </th>
                 ))}
                 <th className="p-2.5 font-semibold text-slate-700">Ask AI</th>
@@ -385,14 +437,14 @@ export function ReportV2Viewer({
     return (
       <div className="space-y-2 text-sm text-slate-700">
         {Object.entries(p).map(([k, v]) => {
-          if (k === "headings" || k === "title" || !v) return null;
+          if (k === "headings" || k === "title" || HIDDEN_REPORT_KEYS.has(k) || !v) return null;
           if (typeof v === "string") {
             return <p key={k} className="whitespace-pre-line">{v}</p>;
           }
           if (Array.isArray(v)) {
             return (
               <div key={k}>
-                <div className="font-semibold text-slate-900 capitalize">{k.replace(/_/g, " ")}</div>
+                <div className="font-semibold text-slate-900">{formatFriendlyLabel(k)}</div>
                 <ul className="list-disc pl-5 mt-1 space-y-0.5">
                   {v.map((item, idx) => <li key={idx}>{formatDisplayValue(item)}</li>)}
                 </ul>
@@ -403,13 +455,15 @@ export function ReportV2Viewer({
             return (
               <div key={k} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-blue-900 capitalize">{k.replace(/_/g, " ")}</span>
-                  <AskAIButton onClick={() => openAsk(sec.section_id, sec.title, k.replace(/_/g, " "))} />
+                  <span className="font-semibold text-blue-900">{formatFriendlyLabel(k)}</span>
+                  <AskAIButton onClick={() => openAsk(sec.section_id, sec.title, formatFriendlyLabel(k))} />
                 </div>
                 <ul className="mt-1.5 space-y-1 text-xs text-slate-700">
-                  {Object.entries(v as Record<string, unknown>).map(([sk, sv]) => (
+                  {Object.entries(v as Record<string, unknown>)
+                    .filter(([sk]) => !HIDDEN_REPORT_KEYS.has(sk))
+                    .map(([sk, sv]) => (
                     <li key={sk}>
-                      <strong>{sk.replace(/_/g, " ")}:</strong>{" "}
+                      <strong>{formatFriendlyLabel(sk)}:</strong>{" "}
                       {formatDisplayValue(sv)}
                     </li>
                   ))}
@@ -572,6 +626,21 @@ export function ReportV2Viewer({
             </Card>
           );
         })}
+
+        <Card id="sec-common-data-set" className="scroll-mt-24">
+          <CardHeader className="py-3 px-4">
+            <CardTitle className="text-base font-bold text-slate-900">
+              Common Data Set
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0 px-4 pb-4">
+            <CdsPanel
+              token={accessToken}
+              studentId={studentId}
+              suggestions={collegeNamesFromReport}
+            />
+          </CardContent>
+        </Card>
 
         <div className="text-center text-xs text-slate-400 py-4">
           Need to adjust your inputs?{" "}
