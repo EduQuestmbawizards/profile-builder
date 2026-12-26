@@ -8,6 +8,7 @@ export type CatalogKind = "competition" | "enrichment" | "summer";
 export type SourceType = "official" | "third_party" | "none";
 export type VerificationStatus =
   | "verified"
+  | "partially_confirmed"
   | "previous_cycle"
   | "unverified"
   | "watchlist"

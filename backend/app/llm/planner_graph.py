@@ -282,12 +282,17 @@ _THIRD_PARTY_HOSTS = (
     "shemmassianconsulting.com",
     "submittable.com",
     "formstack.com",
+    "snow.day",
+    "ladderinternships.com",
+    "medicalaid.org",
 )
 # Application portals that organizers themselves link to from official pages
 _APPLICATION_PORTAL_HOSTS = ("smapply.us",)
 _LISTICLE_PATH_MARKERS = (
     "/blog/",
     "/blogs/",
+    "-blog/",
+    "/post/",
     "/article/",
     "/articles/",
     "/list/",
@@ -296,6 +301,23 @@ _LISTICLE_PATH_MARKERS = (
     "top-20",
     "best-",
     "veritasaiblog",
+)
+_REQUIRED_CONFIRM_FIELDS = ("name", "cycle", "eligibility", "deadline")
+_COLLEGE_ONLY_OR_ADULT_PATTERNS = (
+    "18 years of age or older",
+    "18 years or older",
+    "must be 18",
+    "at least 18 years",
+    "adults 18",
+    "ages 18+",
+    "declared premedical student",
+    "undergraduate students only",
+    "undergraduates only",
+    "college students only",
+    "university students only",
+    "must be enrolled in a college",
+    "must be enrolled in a university",
+    "completed general chemistry",
 )
 _FINANCE_KEYWORDS = ("finance", "investment", "stock market", "economics", "equity analyst", "wharton", "business essentials")
 
@@ -374,6 +396,75 @@ def _is_non_official_source(url: str | None) -> bool:
     return False
 
 
+def _domain_belongs_to_organizer(url: str | None, organizer: str | None, name: str = "") -> bool:
+    """Return True ONLY when the URL's domain can be tied to the organizer (or programme's own domain)."""
+    if not url or _is_non_official_source(url):
+        return False
+    import re
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host.startswith("www."):
+        host = host[4:]
+    host_labels = re.findall(r"[a-z0-9]+", host)
+    host_compact = "".join(host_labels)
+
+    stop = {
+        "the", "of", "for", "and", "in", "to", "a", "an", "on", "at",
+        "university", "college", "school", "faculty", "department",
+        "institute", "foundation", "center", "centre", "academy",
+        "program", "programme", "international", "national", "high",
+        "students", "student", "summer", "global", "youth", "society",
+        "organization", "organisation", "association", "committee",
+    }
+
+    def _matches_phrase(phrase: str) -> bool:
+        words = [w for w in re.findall(r"[a-z0-9]+", phrase.lower()) if len(w) >= 3]
+        sig = [w for w in words if w not in stop and len(w) >= 4]
+        acronym = "".join(w[0] for w in words if w not in {"the", "of", "for", "and", "in", "at", "a", "an"})
+        acronym_3 = "".join(w[0] for w in [w for w in words if w not in {"the", "of", "for", "and", "in", "at", "a", "an"}][:3])
+        for tok in sig:
+            if tok in host_compact:
+                return True
+        if (len(acronym) >= 3 and acronym in host_labels) or (len(acronym_3) >= 3 and acronym_3 in host_labels):
+            return True
+        # Common short university aliases (e.g., "University of Toronto" -> "utoronto", "Penn" -> "upenn")
+        if "toronto" in words and "utoronto" in host_compact:
+            return True
+        if "pennsylvania" in words and "upenn" in host_compact:
+            return True
+        if "penn" in words and ("upenn" in host_compact or "penn" in host_labels):
+            return True
+        return False
+
+    if organizer and organizer.strip():
+        return _matches_phrase(organizer)
+    if name and name.strip():
+        return _matches_phrase(name)
+    return False
+
+
+def _slice_programme_section(text: str, name: str, window: int = 900) -> str:
+    """When checking a shared/multi-programme page, slice ONLY around that programme's heading/mention."""
+    if not text or not name:
+        return ""
+    import re
+    low = text.lower()
+    nm_low = name.lower().strip()
+    pos = low.find(nm_low)
+    if pos == -1:
+        # Try acronym in parentheses e.g. "(SIMR)"
+        m = re.search(r"\(([A-Za-z0-9]{3,10})\)", name)
+        if m:
+            pos = low.find(m.group(1).lower())
+    if pos == -1:
+        return ""
+    start = max(0, pos - 60)
+    return text[start : pos + window]
 def _classify_kind(name: str, category: str = "", programme_dates: str = "", default_kind: str = "enrichment") -> str:
     """Ensure summer programmes go only in 'summer', never 'enrichment'."""
     import re
@@ -393,6 +484,8 @@ def _evaluate_eligibility(
     *,
     eligibility_text: str | None,
     official_text: str = "",
+    programme_name: str = "",
+    is_shared_page: bool = False,
     grades: list[int] | None = None,
     eligible_grad_years: list[int] | None = None,
     min_age: int | None = None,
@@ -405,7 +498,11 @@ def _evaluate_eligibility(
     citizenship: str = "",
     today: date | None = None,
 ) -> tuple[str, str]:
-    """Return ('eligible' | 'excluded' | 'unknown', reason). Excludes mismatches in country/citizenship/age/grade."""
+    """Return ('eligible' | 'excluded' | 'unknown', reason).
+    - Excludes mismatches in country/citizenship/age/grade AND free-text college-only / 18+ rules.
+    - Never reads nationality rules from other programmes on a shared page.
+    - Returns 'unknown' when eligibility is missing or unconfirmed.
+    """
     ref = today or date.today()
     if grad_year and eligible_grad_years and grad_year not in eligible_grad_years:
         return "excluded", f"Graduation year {grad_year} not in {eligible_grad_years}"
@@ -419,7 +516,17 @@ def _evaluate_eligibility(
         if max_age is not None and age > max_age:
             return "excluded", f"Age {age} above maximum {max_age}"
 
-    blob = f"{eligibility_text or ''} {official_text or ''}".lower()
+    scoped_text = _slice_programme_section(official_text, programme_name) if (is_shared_page and programme_name) else official_text
+    blob = f"{eligibility_text or ''} {scoped_text or ''}".lower()
+
+    is_hs_student = (grade_num is not None and 9 <= grade_num <= 12) or (
+        dob is not None and compute_age_years(dob, as_of=ref) < 18
+    )
+    if is_hs_student:
+        for pat in _COLLEGE_ONLY_OR_ADULT_PATTERNS:
+            if pat in blob:
+                return "excluded", f"College-only or 18+ requirement ({pat})"
+
     ctry = (country or "").strip().lower()
     cit = (citizenship or "").strip().lower()
     is_us = any(x in ctry or x in cit for x in ("united states", "usa", "u.s.", "american")) or ctry == "us" or cit == "us"
@@ -621,17 +728,20 @@ def _extract_catalog_candidates(
 
 
 def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | None = None) -> PlannerItemView:
-    """Apply mandatory accuracy rules: official-only URLs, field-level confirmation, live dates."""
+    """Apply strict accuracy rules:
+    1. Source counts as 'official' ONLY if the domain belongs to the organizer.
+    2. 'verified' requires ALL 4: name, cycle, eligibility, deadline. Otherwise 'partially_confirmed' (with missing list).
+    3. 'eligible' requires confirmed eligibility from an official page; otherwise 'unknown'.
+    4. Closed items are flagged is_closed=True and excluded from active recommendations/trackers.
+    """
     cleaned_url = strip_tracking_params(it.source_url)
-    ref_opp_year = opp_year or (today.year + 1 if today.month >= 9 else today.year)
-
     ver_status = it.verification_status
     ver_note = it.verification_note
     source_type = it.source_type
     confirmed = list(it.confirmed_fields or [])
+    is_organizer_domain = bool(cleaned_url) and _domain_belongs_to_organizer(cleaned_url, it.organizer, it.name)
 
     if cleaned_url and _is_non_official_source(cleaned_url):
-        # Never keep a listicle/blog/aggregator URL on a main table
         cleaned_url = None
         source_type = "none"
         ver_status = "watchlist"
@@ -642,24 +752,23 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
         ver_status = "watchlist"
         ver_note = ver_note or "Official organizer page not found; kept in watchlist."
         confirmed = []
+    elif not is_organizer_domain:
+        source_type = "third_party"
+        ver_status = "unverified"
+        ver_note = f"Domain does not match organizer ({it.organizer or 'unknown'}); not verified."
+        confirmed = []
     else:
-        # Verified ONLY when official page confirms name, cycle, and (eligibility OR deadline)
-        has_core = (
-            "name" in confirmed
-            and "cycle" in confirmed
-            and ("eligibility" in confirmed or "deadline" in confirmed)
-        )
-        if ver_status == "verified" and not has_core and confirmed:
-            ver_status = "unverified"
-            ver_note = ver_note or "Official page fetched, but cycle/eligibility/deadline not all confirmed."
-        elif has_core:
+        source_type = "official"
+        missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
+        if not missing:
             ver_status = "verified"
-            source_type = "official"
-            ver_note = f"Confirmed on official page: {', '.join(confirmed)}."
-        elif ver_status == "verified" and not confirmed:
-            # Preserve pre-verified catalog seed rows only when explicitly marked official
-            if source_type != "official":
-                ver_status = "unverified"
+            ver_note = f"Confirmed on official organizer page: {', '.join(confirmed)}."
+        elif confirmed:
+            ver_status = "partially_confirmed"
+            ver_note = f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
+        else:
+            ver_status = "unverified"
+            ver_note = f"Official page fetched, but not confirmed yet. Missing: {', '.join(missing)}."
 
     date_st = compute_live_date_status(
         deadline_at=it.deadline_at,
@@ -673,11 +782,16 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
     if date_st["is_closed"] and "closed" not in dl_text.lower() and "last cycle" not in dl_text.lower():
         dl_text = f"{dl_text} (Closed)"
 
+    # Rule 4: 'eligible' requires confirmed eligibility from an official page
     el_text = it.eligibility.strip() if it.eligibility else ""
     el_status = it.eligibility_status
-    if not el_text or el_text.lower().startswith(("not verified", "not found")):
-        el_text = "Unknown — check official page"
+    if source_type == "official" and "eligibility" in confirmed:
+        if el_status != "excluded":
+            el_status = "eligible"
+    else:
         el_status = "unknown"
+        if not el_text or el_text.lower().startswith(("not verified", "not found")):
+            el_text = "Unknown — check official page"
 
     return it.model_copy(
         update={
@@ -699,13 +813,13 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
 
 
 def _rank_items(items: list[PlannerItemView]) -> list[PlannerItemView]:
-    """Rank open verified items highest, followed by unverified, previous_cycle, watchlist, closed."""
-    status_order = {"verified": 0, "unverified": 1, "previous_cycle": 2, "watchlist": 3, "closed": 4}
+    """Rank open verified items highest, then partially_confirmed, unverified, previous_cycle, watchlist, closed."""
+    status_order = {"verified": 0, "partially_confirmed": 1, "unverified": 2, "previous_cycle": 3, "watchlist": 4, "closed": 5}
     return sorted(
         items,
         key=lambda x: (
             1 if x.is_closed else 0,
-            status_order.get(x.verification_status, 3),
+            status_order.get(x.verification_status, 4),
             -(x.profile_value or 0),
             x.name.lower(),
         ),
@@ -951,9 +1065,20 @@ def run_planner_pipeline(
                     continue
 
                 official_text = str(cand.pop("_official_text", "") or "")
+                src_clean = strip_tracking_params(cand.get("source_url"))
+                if src_clean and _is_non_official_source(src_clean):
+                    src_clean = None
+                is_org_domain = bool(src_clean) and _domain_belongs_to_organizer(
+                    src_clean,
+                    cand.get("organizer"),
+                    str(cand.get("name") or ""),
+                )
+
                 el_status, el_reason = _evaluate_eligibility(
                     eligibility_text=cand.get("eligibility"),
                     official_text=official_text,
+                    programme_name=str(cand.get("name") or ""),
+                    is_shared_page=not is_org_domain,
                     dob=dob_val,
                     grade_num=grade_num,
                     grad_year=grad_year,
@@ -972,9 +1097,6 @@ def run_planner_pipeline(
                     default_kind=str(cand.get("kind") or kind),
                 )
                 target_bucket = bucket_by_kind[resolved_kind]
-                src_clean = strip_tracking_params(cand.get("source_url"))
-                if src_clean and _is_non_official_source(src_clean):
-                    src_clean = None
 
                 confirmed = _evaluate_official_confirmation(
                     name=str(cand.get("name") or ""),
@@ -983,19 +1105,27 @@ def run_planner_pipeline(
                     deadline_at=str(cand["deadline_at"])[:10] if cand.get("deadline_at") else None,
                     deadline_text=cand.get("deadline_text"),
                     official_text=official_text,
-                ) if src_clean else []
-                is_verified = (
-                    bool(src_clean)
-                    and "name" in confirmed
-                    and "cycle" in confirmed
-                    and ("eligibility" in confirmed or "deadline" in confirmed)
-                )
-                ver_status = "verified" if is_verified else ("unverified" if src_clean else "watchlist")
-                ver_note = (
-                    f"Confirmed on official page: {', '.join(confirmed)}."
-                    if is_verified
-                    else ("Official page fetched; confirm missing cycle/eligibility/deadline." if src_clean else "Official organizer page not found; kept in watchlist.")
-                )
+                ) if (src_clean and is_org_domain) else []
+                missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
+                if not src_clean:
+                    ver_status = "watchlist"
+                    ver_note = "Official organizer page not found; kept in watchlist."
+                    el_status = "unknown"
+                elif not is_org_domain:
+                    ver_status = "unverified"
+                    ver_note = f"Domain does not match organizer ({cand.get('organizer') or 'unknown'}); not verified."
+                    el_status = "unknown"
+                elif not missing:
+                    ver_status = "verified"
+                    ver_note = f"Confirmed on official organizer page: {', '.join(confirmed)}."
+                elif confirmed:
+                    ver_status = "partially_confirmed"
+                    ver_note = f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
+                else:
+                    ver_status = "unverified"
+                    ver_note = f"Official page fetched, but not confirmed yet. Missing: {', '.join(missing)}."
+                if not (is_org_domain and "eligibility" in confirmed):
+                    el_status = "unknown"
                 cand["kind"] = resolved_kind
                 cand["source_url"] = src_clean
                 if conn is not None:
@@ -1155,8 +1285,12 @@ def run_planner_pipeline(
             on_step("Assembling Elite Planner")
         groups: dict[str, list[PlannerItemView]] = {}
         for it in state.get("matched_competitions", []):
+            if it.is_closed:
+                continue
             grp = "Verification Pending — Watchlist" if it.verification_status == "watchlist" else it.category
             groups.setdefault(grp, []).append(it)
+        active_enrichment = [it for it in state.get("matched_enrichment", []) if not it.is_closed]
+        active_summer = [it for it in state.get("matched_summer", []) if not it.is_closed]
         tf = state["target_field"]
         content = PlannerContent(
             student_first_name=state["student_first_name"],
@@ -1173,8 +1307,8 @@ def run_planner_pipeline(
                 deadline_clusters=state.get("clusters", []),
                 possible_clashes=state.get("clashes", []),
             ),
-            enrichment=state.get("matched_enrichment", []),
-            summer=state.get("matched_summer", []),
+            enrichment=active_enrichment,
+            summer=active_summer,
             summer_timeline=[],
             data_science=state["data_science"],
             ai_ml=state["ai_ml"],

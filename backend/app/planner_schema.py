@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 DecisionValue = Literal["Pending Decision", "Watchlist", "Approved by Family", "Deferred"]
 CatalogKind = Literal["competition", "enrichment", "summer"]
 SourceType = Literal["official", "third_party", "none"]
-VerificationStatus = Literal["verified", "previous_cycle", "unverified", "watchlist", "closed"]
+VerificationStatus = Literal["verified", "partially_confirmed", "previous_cycle", "unverified", "watchlist", "closed"]
 PlannerStatus = Literal["generating", "draft", "pending_approval", "published"]
 
 _TRACKING_PARAM_PREFIXES = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_")

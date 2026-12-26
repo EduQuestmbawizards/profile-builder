@@ -171,11 +171,18 @@ def test_planner_generate_persist_approval_isolation_and_live_dates(client: Test
     assert fetched.status_code == 200
     data = fetched.json()
     assert data["pathway_decisions"]["data_science"] == "Approved by Family"
-    matched_past = [s for s in data["content"]["summer"] if s["catalog_id"] == past_cat_id]
-    assert matched_past, "Expected past summer item in matched list"
-    assert matched_past[0]["is_closed"] is True
-    assert matched_past[0]["decision"] == "Approved by Family"
-    assert matched_past[0]["score_academic"] == 5
+    # Closed items must NOT appear in active recommendations or action tracker
+    assert all(s["catalog_id"] != past_cat_id for s in data["content"]["summer"])
+    assert all("Bio Past Deadline Summer" not in t["milestone"] for t in data["content"]["competitions"]["tracker"])
+    # Persisted family decision/score survives in pb_planner_item_states even after item drops out
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT decision, score_academic FROM pb_planner_item_states WHERE student_id = %s AND catalog_id = %s",
+                (stu_a, past_cat_id),
+            )
+            st_row = cur.fetchone()
+    assert st_row == ("Approved by Family", 5)
 
 
 def test_medicine_empty_catalog_triggers_research_and_no_finance_items(client: TestClient, db_url: str, monkeypatch):
