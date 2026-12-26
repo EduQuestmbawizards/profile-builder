@@ -160,7 +160,10 @@ def _fetch_profile_and_pii(
             """
             SELECT student_id::text, class AS class_name, board, marks,
                    hobbies, achievements, goals, countries, budget,
-                   onboarding_step, is_complete
+                   onboarding_step, is_complete,
+                   date_of_birth::text AS date_of_birth,
+                   citizenship, expected_graduation_year,
+                   summer_availability, program_format_preference
             FROM pb_profiles
             WHERE student_id = %s
             """,
@@ -209,7 +212,10 @@ def get_student_profile(
             """
             SELECT student_id::text, class AS class_name, board, marks,
                    hobbies, achievements, goals, countries, budget,
-                   onboarding_step, is_complete
+                   onboarding_step, is_complete,
+                   date_of_birth::text AS date_of_birth,
+                   citizenship, expected_graduation_year,
+                   summer_availability, program_format_preference
             FROM pb_profiles
             WHERE student_id = %s
             """,
@@ -239,11 +245,15 @@ def upsert_student_profile(
                 INSERT INTO pb_profiles (
                     student_id, class, board, marks, hobbies,
                     achievements, goals, countries, budget,
-                    onboarding_step, is_complete
+                    onboarding_step, is_complete,
+                    date_of_birth, citizenship, expected_graduation_year,
+                    summer_availability, program_format_preference
                 )
                 VALUES (
                     %s, %s, %s, %s::jsonb, %s::jsonb,
                     %s::jsonb, %s::jsonb, %s::jsonb, %s,
+                    %s, %s,
+                    NULLIF(%s, '')::date, %s, %s,
                     %s, %s
                 )
                 ON CONFLICT (student_id) DO UPDATE SET
@@ -257,10 +267,18 @@ def upsert_student_profile(
                     budget = EXCLUDED.budget,
                     onboarding_step = EXCLUDED.onboarding_step,
                     is_complete = EXCLUDED.is_complete,
+                    date_of_birth = EXCLUDED.date_of_birth,
+                    citizenship = EXCLUDED.citizenship,
+                    expected_graduation_year = EXCLUDED.expected_graduation_year,
+                    summer_availability = EXCLUDED.summer_availability,
+                    program_format_preference = EXCLUDED.program_format_preference,
                     updated_at = now()
                 RETURNING student_id::text, class AS class_name, board, marks,
                           hobbies, achievements, goals, countries, budget,
-                          onboarding_step, is_complete
+                          onboarding_step, is_complete,
+                          date_of_birth::text AS date_of_birth,
+                          citizenship, expected_graduation_year,
+                          summer_availability, program_format_preference
                 """,
                 (
                     student_id,
@@ -274,6 +292,11 @@ def upsert_student_profile(
                     payload.budget,
                     payload.onboarding_step,
                     payload.is_complete,
+                    payload.date_of_birth or "",
+                    payload.citizenship,
+                    payload.expected_graduation_year,
+                    payload.summer_availability,
+                    payload.program_format_preference,
                 ),
             )
             row = cur.fetchone()

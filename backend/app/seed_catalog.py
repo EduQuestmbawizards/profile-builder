@@ -162,7 +162,7 @@ def _classify_source_and_status(
 
     has_official_claim = ("official:" in low or "official 2027" in low or "official course page" in low) and bool(cleaned_url)
     if has_official_claim:
-        return cleaned_url, "official", "verified", "Official source cited in reference audit."
+        return cleaned_url, "official", "auto_checked", "Official source cited in reference audit. Pending admin approval to mark verified."
 
     if cleaned_url and kind == "enrichment":
         return cleaned_url, "official", "unverified", "Reference source link preserved; confirm current eligibility and session."
@@ -290,8 +290,8 @@ _OFFICIAL_PROVIDER_OVERRIDES: dict[str, dict[str, Any]] = {
             "Scheduled to graduate high school and enter college in 2027, 2028, or 2029. "
             "At least 16 by 13 Jun 2027 and not 19 before 31 Jul 2027. International on-campus students require F-1/I-20 (for-credit, non-online)."
         ),
-        "verification_status": "verified",
-        "verification_note": "Checked against summer.harvard.edu official 2027 admissions & I-20 pages (26 Dec 2026).",
+        "verification_status": "auto_checked",
+        "verification_note": "Checked against summer.harvard.edu official 2027 admissions & I-20 pages (26 Dec 2026). Pending admin approval to mark verified.",
     },
     "tufts pre-college – finance essentials": {
         "grades": [11, 12],
@@ -300,8 +300,8 @@ _OFFICIAL_PROVIDER_OVERRIDES: dict[str, dict[str, Any]] = {
         "eligibility": "Entering Grades 11–12 (or Spring 2027 graduates). Residential students: ages 15–19.",
         "deadline_text": "Opens 14 Dec 2026; Deadline 1 May 2027.",
         "programme_dates": "26–30 Jul 2027 (1-week intensive; residential or commuter).",
-        "verification_status": "verified",
-        "verification_note": "Checked against universitycollege.tufts.edu official 2027 Finance Essentials page (26 Dec 2026).",
+        "verification_status": "auto_checked",
+        "verification_note": "Checked against universitycollege.tufts.edu official 2027 Finance Essentials page (26 Dec 2026). Pending admin approval to mark verified.",
     },
 }
 
@@ -367,7 +367,7 @@ def parse_reference_catalog(html_path: Path = DEFAULT_REFERENCE_HTML) -> list[di
                     "source_type": source_type,
                     "verification_status": ver_status,
                     "verification_note": ver_note,
-                    "checked_at": ref_checked_at if ver_status == "verified" else None,
+                    "checked_at": ref_checked_at if ver_status in ("auto_checked", "verified") else None,
                 }
             elif sec_id == "enrichment":
                 name = scrub_student_text(row[0][0])
@@ -404,7 +404,7 @@ def parse_reference_catalog(html_path: Path = DEFAULT_REFERENCE_HTML) -> list[di
                     "source_type": source_type,
                     "verification_status": ver_status,
                     "verification_note": ver_note,
-                    "checked_at": ref_checked_at if ver_status == "verified" else None,
+                    "checked_at": ref_checked_at if ver_status in ("auto_checked", "verified") else None,
                 }
             elif sec_id == "summer" and len(row) >= 8:
                 raw_name = re.sub(r"^\d+\.\s*", "", row[0][0])
@@ -460,7 +460,7 @@ def parse_reference_catalog(html_path: Path = DEFAULT_REFERENCE_HTML) -> list[di
                     "source_type": source_type,
                     "verification_status": ver_status,
                     "verification_note": ver_note,
-                    "checked_at": datetime(2026, 11, 26, tzinfo=timezone.utc) if ver_status == "verified" else None,
+                    "checked_at": datetime(2026, 11, 26, tzinfo=timezone.utc) if ver_status in ("auto_checked", "verified") else None,
                 }
             else:
                 continue

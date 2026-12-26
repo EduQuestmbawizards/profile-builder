@@ -78,6 +78,7 @@ def test_seed_catalog_has_no_student_leakage_or_utm_params():
 
 def test_migration_008_rls_and_unique_constraints(db_url: str):
     mig_008 = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "008_pb_elite_planner.sql"
+    mig_009 = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "009_pb_catalog_review.sql"
     with psycopg.connect(db_url, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute("DROP TABLE IF EXISTS pb_planner_item_states, pb_planner_items, pb_planners, pb_opportunity_catalog CASCADE;")
@@ -92,6 +93,7 @@ def test_migration_008_rls_and_unique_constraints(db_url: str):
                 """
             )
             cur.execute(mig_008.read_text(encoding="utf-8"))
+            cur.execute(mig_009.read_text(encoding="utf-8"))
 
             if DEFAULT_REFERENCE_HTML.exists():
                 count1 = seed_opportunity_catalog(conn, DEFAULT_REFERENCE_HTML)

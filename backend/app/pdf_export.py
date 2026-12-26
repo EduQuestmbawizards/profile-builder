@@ -493,3 +493,160 @@ def render_report_pdf(report: dict[str, Any], student_name: str = "You") -> byte
             return page.pdf(format="A4", print_background=True)
         finally:
             browser.close()
+
+
+def _planner_item_rows_html(items: list[dict[str, Any]]) -> str:
+    out: list[str] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        url = str(it.get("source_url") or "")
+        link_html = (
+            f'<a href="{_esc(url)}" style="color:#0D7377;">Official source</a>'
+            if url.startswith(("http://", "https://"))
+            else "None"
+        )
+        confirmed = it.get("confirmed_fields") or []
+        cf_html = f"<div style='font-size:10px;color:#0f766e;'>Confirmed: {_esc(', '.join(str(x) for x in confirmed))}</div>" if confirmed else ""
+        status = _esc(str(it.get("verification_status") or "unverified").replace("_", " "))
+        elig = _esc(it.get("eligibility") or "Unknown — check official page")
+        out.append(
+            "<tr>"
+            f"<td><strong>{_esc(it.get('name'))}</strong></td>"
+            f"<td>{_esc(it.get('category'))}</td>"
+            f"<td>{elig}</td>"
+            f"<td>{_esc(it.get('deadline_text') or 'Not verified')}</td>"
+            f"<td>{_esc(status)}{cf_html}{link_html}</td>"
+            "</tr>"
+        )
+    return "".join(out) or "<tr><td colspan='5' style='color:#64748b;'>No verified entries yet.</td></tr>"
+
+
+def build_planner_html(planner_row: dict[str, Any]) -> str:
+    """Render all 7 tabs of EduQuest Elite Planner as print-ready A4 HTML."""
+    c = planner_row.get("content") or {}
+    logo_html = _load_eduquest_logo_tag(34)
+    name = _esc(c.get("student_first_name") or "Student")
+    cls = _esc(c.get("student_class") or "")
+    grad = _esc(c.get("expected_graduation_year") or "")
+    roadmap = _esc(c.get("roadmap_title") or "Profile Roadmap")
+    year = _esc(c.get("opportunity_year") or "")
+    formula = _esc(c.get("pathway_formula") or "")
+    status = _esc(str(planner_row.get("status") or "pending_approval").replace("_", " "))
+
+    ov = c.get("overview") or {}
+    strengths_html = "".join(
+        f"<div class='card'><h4>{_esc(s.get('category'))}</h4><ul>"
+        + "".join(f"<li>{_esc(b)}</li>" for b in (s.get("bullets") or []))
+        + (f"<li style='color:#64748b;'>{_esc(s.get('suggestion'))}</li>" if s.get("is_empty") and s.get("suggestion") else "")
+        + "</ul></div>"
+        for s in (ov.get("strengths") or [])
+        if isinstance(s, dict)
+    )
+    gaps_html = "".join(
+        f"<div class='card'><h4>{_esc(g.get('number'))}. {_esc(g.get('title'))}</h4><p>{_esc(g.get('body'))}</p></div>"
+        for g in (ov.get("gaps") or [])
+        if isinstance(g, dict)
+    )
+    strat = ov.get("strategic_opportunity") or {}
+
+    comp_groups = ((c.get("competitions") or {}).get("groups") or {})
+    comp_html = "".join(
+        f"<h3>{_esc(grp)}</h3><table><thead><tr><th>Competition</th><th>Category</th><th>Eligibility</th><th>Deadline</th><th>Verification</th></tr></thead>"
+        f"<tbody>{_planner_item_rows_html(items)}</tbody></table>"
+        for grp, items in comp_groups.items()
+        if isinstance(items, list)
+    ) or "<p>No competitions recorded yet.</p>"
+
+    enr_html = (
+        "<table><thead><tr><th>Program</th><th>Category</th><th>Eligibility</th><th>Deadline</th><th>Verification</th></tr></thead>"
+        f"<tbody>{_planner_item_rows_html(c.get('enrichment') or [])}</tbody></table>"
+    )
+    sum_html = (
+        "<table><thead><tr><th>Programme</th><th>Category</th><th>Eligibility</th><th>Deadline</th><th>Verification</th></tr></thead>"
+        f"<tbody>{_planner_item_rows_html(c.get('summer') or [])}</tbody></table>"
+    )
+
+    ds = c.get("data_science") or {}
+    ai = c.get("ai_ml") or {}
+    fl = c.get("flagship") or {}
+
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"/>
+<style>
+  @page {{ size: A4; margin: 14mm; }}
+  body {{ font-family: Inter, Arial, sans-serif; color: #1e293b; font-size: 11px; line-height: 1.45; }}
+  .hero {{ background: linear-gradient(135deg, #0f172a, #1B365D); color: #fff; padding: 16px 20px; border-radius: 12px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }}
+  .hero h1 {{ margin: 4px 0; font-size: 20px; }}
+  .badge {{ background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 99px; font-size: 9px; font-weight: 700; text-transform: uppercase; }}
+  section {{ page-break-inside: avoid; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }}
+  h2 {{ color: #1B365D; border-bottom: 2px solid #14b8a6; padding-bottom: 4px; margin: 0 0 8px 0; font-size: 14px; }}
+  h3 {{ color: #0f766e; font-size: 12px; margin: 10px 0 4px 0; }}
+  .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }}
+  .card {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; }}
+  .card h4 {{ margin: 0 0 4px 0; color: #1B365D; font-size: 11px; }}
+  .callout {{ background: #f0fdfa; border-left: 4px solid #14b8a6; padding: 8px 12px; border-radius: 6px; margin: 8px 0; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 10px; }}
+  th {{ background: #e2e8f0; color: #1B365D; text-align: left; padding: 5px 6px; border: 1px solid #cbd5e1; }}
+  td {{ padding: 5px 6px; border: 1px solid #e2e8f0; vertical-align: top; }}
+  tr {{ page-break-inside: avoid; }}
+  .page-break {{ page-break-before: always; }}
+  footer {{ margin-top: 12px; font-size: 9px; color: #64748b; text-align: center; }}
+</style></head><body>
+  <div class="hero">
+    <div>
+      <div style="font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:#5eead4;">EduQuest Elite Planner &bull; Master Hub</div>
+      <h1>{name} &mdash; {roadmap}</h1>
+      <div style="font-size:11px;color:#cbd5e1;">{cls} &bull; Class of {grad} &bull; {year} opportunities &bull; <span class="badge">{status}</span></div>
+      <div style="margin-top:4px;font-size:11px;color:#99f6e4;font-weight:600;">{formula}</div>
+    </div>
+    <div style="background:#fff;padding:6px 10px;border-radius:8px;">{logo_html}</div>
+  </div>
+
+  <section><h2>1. Overview &amp; Profile</h2>
+    <h3>Current Strengths</h3><div class="grid">{strengths_html}</div>
+    <h3>Gap Analysis</h3><p>{_esc(ov.get('gap_intro'))}</p><div class="grid">{gaps_html}</div>
+    <div class="callout"><strong>{_esc(strat.get('formula'))}</strong> &mdash; {_esc(strat.get('spike_title'))}<br/><em>&ldquo;{_esc(strat.get('takeaway_quote'))}&rdquo;</em></div>
+  </section>
+
+  <section class="page-break"><h2>2. Competitions</h2>{comp_html}</section>
+  <section><h2>3. Academic Enrichment</h2>{enr_html}</section>
+  <section class="page-break"><h2>4. Summer {year} &amp; Scorecard</h2>{sum_html}</section>
+
+  <section class="page-break"><h2>5. Advanced Data Science &mdash; {_esc(ds.get('title'))}</h2>
+    <div class="callout"><strong>Strong statement:</strong> {_esc(ds.get('strong_statement'))}</div>
+    <ul>{''.join(f'<li>{_esc(b)}</li>' for b in (ds.get('future_facing_bullets') or []))}</ul>
+    <p><em>{_esc(ds.get('narrative_quote'))}</em></p>
+  </section>
+
+  <section><h2>6. Advanced AI/ML &mdash; {_esc(ai.get('title'))}</h2>
+    <div class="callout"><strong>Strong framing:</strong> {_esc(ai.get('strong_framing'))}</div>
+    <ul>{''.join(f'<li>{_esc(b)}</li>' for b in (ai.get('application_bullets') or []))}</ul>
+    <p><em>{_esc(ai.get('narrative_quote'))}</em></p>
+  </section>
+
+  <section><h2>7. Flagship Project &amp; Outcomes</h2>
+    <p><strong>Recommendation:</strong> {_esc(fl.get('recommendation'))}</p>
+    <div class="grid">
+      <div class="card"><h4>{_esc(fl.get('option_1_title'))}</h4><p>{_esc(fl.get('option_1_body'))}</p></div>
+      <div class="card"><h4>{_esc(fl.get('option_2_title'))}</h4><p>{_esc(fl.get('option_2_body'))}</p></div>
+    </div>
+    <h3>Outcomes Checklist</h3>
+    <ul>{''.join(f'<li>{_esc(o)}</li>' for o in (fl.get('outcomes_checklist') or []))}</ul>
+  </section>
+  <footer>EduQuest Elite Planner &mdash; {name} &bull; Last verification: {_esc(c.get('last_verified_at') or '')}</footer>
+</body></html>"""
+
+
+def render_planner_pdf(planner_row: dict[str, Any]) -> bytes:
+    """Render all 7 tabs of the Elite Planner to A4 PDF bytes via Playwright Chromium."""
+    from playwright.sync_api import sync_playwright
+
+    html_str = build_planner_html(planner_row)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_content(html_str, wait_until="load")
+            return page.pdf(format="A4", print_background=True)
+        finally:
+            browser.close()

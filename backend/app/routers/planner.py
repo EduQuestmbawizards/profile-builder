@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -159,6 +159,28 @@ def get_student_planner(student_id: str, user: AuthenticatedUser = Depends(get_c
         "content": live_content,
         "review_summary": review_summary,
     }
+
+
+@router.get("/pdf")
+def export_planner_pdf(student_id: str, user: AuthenticatedUser = Depends(get_current_user)):
+    """Export all 7 tabs of the student's Elite Planner as a branded A4 PDF."""
+    _assert_student_access(user, student_id)
+    with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT * FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1",
+            (student_id,),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="No planner generated yet")
+    live_content = apply_live_date_statuses(row["content"] or {})
+    from app.pdf_export import render_planner_pdf
+    pdf_bytes = render_planner_pdf({**row, "content": live_content})
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="eduquest-elite-planner.pdf"'},
+    )
 
 
 @router.post("/generate")

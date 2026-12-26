@@ -42,6 +42,11 @@ export default function StudentOnboardingPage() {
   const [testStatusText, setTestStatusText] = useState("");
   const [scholarshipNeed, setScholarshipNeed] = useState("");
   const [hoursPerWeek, setHoursPerWeek] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [citizenship, setCitizenship] = useState("");
+  const [expectedGradYear, setExpectedGradYear] = useState("");
+  const [summerAvailability, setSummerAvailability] = useState("");
+  const [programFormatPref, setProgramFormatPref] = useState("");
 
   const [profilerData, setProfilerData] = useState<ProfilerRunData | null>(null);
   const [followUpAnswers, setFollowUpAnswers] = useState<Record<string, string>>({});
@@ -85,6 +90,11 @@ export default function StudentOnboardingPage() {
         setAchievementsText((prof.achievements || []).join("\n"));
         setPrimaryGoal(String(prof.goals?.primary_goal || ""));
         setTargetMajor(String(prof.goals?.target_major || ""));
+        setDateOfBirth(prof.date_of_birth || "");
+        setCitizenship(prof.citizenship || "");
+        setExpectedGradYear(prof.expected_graduation_year ? String(prof.expected_graduation_year) : "");
+        setSummerAvailability(prof.summer_availability || "");
+        setProgramFormatPref(prof.program_format_preference || "");
         setFavSubjectsText(String(prof.goals?.favourite_subjects || ""));
         setWeakSubjectsText(String(prof.goals?.weak_subjects || ""));
         setApIbSubjectsText(String(prof.goals?.ap_ib_subjects || ""));
@@ -154,6 +164,11 @@ export default function StudentOnboardingPage() {
       goals,
       countries,
       budget: budget.trim() || null,
+      date_of_birth: dateOfBirth.trim() || null,
+      citizenship: citizenship.trim() || null,
+      expected_graduation_year: expectedGradYear.trim() ? Number(expectedGradYear.trim()) : null,
+      summer_availability: summerAvailability.trim() || null,
+      program_format_preference: programFormatPref.trim() || null,
       onboarding_step: targetStep,
       is_complete: complete,
     };
@@ -468,6 +483,51 @@ export default function StudentOnboardingPage() {
                     onChange={(e) => setBudget(e.target.value)}
                     placeholder="e.g. Under $25,000/year or Need scholarship"
                   />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Date of Birth</label>
+                    <Input
+                      type="date"
+                      value={dateOfBirth}
+                      onChange={(e) => setDateOfBirth(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Citizenship</label>
+                    <Input
+                      value={citizenship}
+                      onChange={(e) => setCitizenship(e.target.value)}
+                      placeholder="e.g. Indian"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Expected Graduation Year</label>
+                    <Input
+                      type="number"
+                      min={2025}
+                      max={2040}
+                      value={expectedGradYear}
+                      onChange={(e) => setExpectedGradYear(e.target.value)}
+                      placeholder="e.g. 2028"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium text-slate-700">Summer Availability</label>
+                    <Input
+                      value={summerAvailability}
+                      onChange={(e) => setSummerAvailability(e.target.value)}
+                      placeholder="e.g. June–July, 4 weeks"
+                    />
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <label className="text-sm font-medium text-slate-700">Programme Format Preference</label>
+                    <Input
+                      value={programFormatPref}
+                      onChange={(e) => setProgramFormatPref(e.target.value)}
+                      placeholder="e.g. In-person, Online, or Hybrid"
+                    />
+                  </div>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">

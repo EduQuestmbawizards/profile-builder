@@ -74,6 +74,11 @@ class StudentProfileResponse(BaseModel):
     budget: str | None = None
     onboarding_step: int = 1
     is_complete: bool = False
+    date_of_birth: str | None = None
+    citizenship: str | None = None
+    expected_graduation_year: int | None = None
+    summer_availability: str | None = None
+    program_format_preference: str | None = None
 
 
 class StudentProfileUpdateRequest(BaseModel):
@@ -87,6 +92,11 @@ class StudentProfileUpdateRequest(BaseModel):
     budget: str | None = Field(default=None, max_length=120)
     onboarding_step: int = Field(default=1, ge=1, le=6)
     is_complete: bool = False
+    date_of_birth: str | None = Field(default=None, max_length=32)
+    citizenship: str | None = Field(default=None, max_length=120)
+    expected_graduation_year: int | None = Field(default=None, ge=2025, le=2040)
+    summer_availability: str | None = Field(default=None, max_length=120)
+    program_format_preference: str | None = Field(default=None, max_length=120)
 
 
 class ProfilerRunRequest(BaseModel):

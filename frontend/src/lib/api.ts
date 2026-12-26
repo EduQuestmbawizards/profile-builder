@@ -309,6 +309,11 @@ export interface StudentProfileData {
   budget: string | null;
   onboarding_step: number;
   is_complete: boolean;
+  date_of_birth?: string | null;
+  citizenship?: string | null;
+  expected_graduation_year?: number | null;
+  summer_availability?: string | null;
+  program_format_preference?: string | null;
 }
 
 export interface ProfilerRunData {

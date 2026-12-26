@@ -215,3 +215,73 @@ def test_counsellor_cannot_approve_without_acknowledging_unverified_counts(clien
     )
     assert ok.status_code == 200
     assert ok.json()["status"] == "published"
+
+
+def test_seeded_catalog_has_no_admin_less_verified_rows_and_onboarding_and_planner_pdf(client: TestClient, db_url: str):
+    from app.pdf_export import build_planner_html
+    from app.seed_catalog import DEFAULT_REFERENCE_HTML, parse_reference_catalog
+    from tests.jwt_helpers import make_test_jwt
+
+    # 1. Zero seeded catalog rows may be 'verified' without admin approval
+    if DEFAULT_REFERENCE_HTML.exists():
+        recs = parse_reference_catalog(DEFAULT_REFERENCE_HTML)
+        assert recs, "Expected parsed catalog rows"
+        assert all(r["verification_status"] != "verified" for r in recs)
+        assert any(r["verification_status"] == "auto_checked" for r in recs)
+
+    # 2. New onboarding fields persist via PUT/GET /api/students/{id}/profile
+    _admin, _couns, stu = _seed_admin_counsellor_student(db_url)
+    hdr_stu = {"Authorization": f"Bearer {make_test_jwt(stu, 'stu@example.com')}"}
+    put = client.put(
+        f"/api/students/{stu}/profile",
+        headers=hdr_stu,
+        json={
+            "class_name": "Class 11",
+            "date_of_birth": "2010-05-15",
+            "citizenship": "Indian",
+            "expected_graduation_year": 2028,
+            "summer_availability": "June-July, 4 weeks",
+            "program_format_preference": "In-person or Hybrid",
+            "onboarding_step": 5,
+            "is_complete": False,
+        },
+    )
+    assert put.status_code == 200
+    got = put.json()
+    assert got["date_of_birth"] == "2010-05-15"
+    assert got["citizenship"] == "Indian"
+    assert got["expected_graduation_year"] == 2028
+    assert got["summer_availability"] == "June-July, 4 weeks"
+    assert got["program_format_preference"] == "In-person or Hybrid"
+
+    # 3. 7-tab planner PDF HTML renders all 7 tab headings
+    html_out = build_planner_html(
+        {
+            "status": "pending_approval",
+            "content": {
+                "student_first_name": "Rohan",
+                "student_class": "Class 11",
+                "expected_graduation_year": 2028,
+                "roadmap_title": "Biology Roadmap",
+                "opportunity_year": 2027,
+                "pathway_formula": "Bio + Data",
+                "overview": {"strengths": [], "gaps": [], "strategic_opportunity": {}},
+                "competitions": {"groups": {}},
+                "enrichment": [],
+                "summer": [],
+                "data_science": {"title": "DS"},
+                "ai_ml": {"title": "AI"},
+                "flagship": {"recommendation": "Pick one", "outcomes_checklist": []},
+            },
+        }
+    )
+    for tab_heading in (
+        "1. Overview",
+        "2. Competitions",
+        "3. Academic Enrichment",
+        "4. Summer 2027",
+        "5. Advanced Data Science",
+        "6. Advanced AI/ML",
+        "7. Flagship Project",
+    ):
+        assert tab_heading in html_out

@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
 import { CdsPanel } from "@/components/cds-panel";
+import { CounsellorPlannerPanel } from "@/components/elite-planner/counsellor-planner-panel";
 import { ReportV2Viewer } from "@/components/report-v2/report-v2-viewer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -339,6 +340,18 @@ export default function CounsellorStudentDetailPage({
                   .filter(Boolean)
               }
             />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>EduQuest Elite Planner (7 Tabs)</CardTitle>
+            <CardDescription>
+              Review unverified and unknown-eligibility counts before approving for the family.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CounsellorPlannerPanel token={token} studentId={studentId} />
           </CardContent>
         </Card>
 
