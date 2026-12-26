@@ -452,13 +452,17 @@ _THIRD_PARTY_HOSTS = (
     "orieladmissions.com",
     "extracurricularhub.com",
     "ecfinder.org",
+    "econolympiadprep.com",
 )
 # Application portals that organizers themselves link to from official pages
 _APPLICATION_PORTAL_HOSTS = ("smapply.us",)
 _LISTICLE_PATH_MARKERS = (
     "/blog/",
     "/blogs/",
+    "/blog-",
     "-blog/",
+    "/knowledge-base/",
+    "/knowledgebase/",
     "/post/",
     "/article/",
     "/articles/",
@@ -849,12 +853,17 @@ def _evaluate_official_confirmation(
     if eq_norm and len(eq_norm) >= 12 and not _is_nav_like_quote(eq) and eq_norm in txt_norm:
         states_who = bool(
             re.search(
-                r"\b(ages?\s*\d{1,2}|grades?\s*\d{1,2}|class\s+of\s+20\d{2}|year\s+\d{1,2}|high\s+school\s+students|secondary\s+school|citizens?\s+of|international\s+students|open\s+to\s+.{0,30}(students|youth|applicants))\b",
+                r"\b(ages?\s*\d{1,2}|aged\s*\d{1,2}|grades?\s*\d{1,2}|class\s+(?:of\s+20\d{2}|\d{1,2})|year\s+\d{1,2}|high\s+school|secondary\s+school|pre-?university|citizens?\s+of|international\s+students|residents?\s+of|open\s+to\s+all\s+countries|worldwide)\b",
                 eq_norm,
             )
         )
-        # Reject non-admission phrases like "eligible to answer judges' questions"
-        is_non_admission = bool(re.search(r"eligible\s+to\s+(answer|receive|win\s+a\s+prize|claim)", eq_norm))
+        # Reject non-admission phrases & team-logistics sentences (e.g. "ineligible until they form a complete team")
+        is_non_admission = bool(
+            re.search(
+                r"(eligible\s+to\s+(answer|receive|win\s+a\s+prize|claim)|remain\s+ineligible\s+until|form\s+a\s+complete\s+team)",
+                eq_norm,
+            )
+        )
         if states_who and not is_non_admission:
             confirmed.append("eligibility")
 
@@ -1718,7 +1727,8 @@ def run_planner_pipeline(
             f"Tab 5 MUST be titled '{ds_title}' (JSON key 'data_science'). "
             f"Tab 6 MUST be titled '{ai_title}' (JSON key 'ai_ml'). "
             "RULES (MANDATORY): "
-            "- Explain how Data Science / AI/ML is used NOW in this field and where it is heading (as general guidance unless citing a source URL). "
+            "- Explain how Data Science / AI/ML is commonly used in this field and where it may be heading, worded as general guidance (e.g. 'commonly used for...', 'often explored for...') unless citing a source URL. "
+            "- Never claim that AI/ML 'minimizes human bias' (note trade-offs neutrally when comparing). "
             "- List concrete benefits for this student's studies, profile, and future careers. "
             "- Provide 4 beginner-to-advanced field-specific projects per tab, each with 'level', 'steps', and free 'datasets_or_tools'. "
             "- Provide a 'starting_roadmap' with 'first_30_days', 'months_3', and 'months_12' based on the student's grade and current skills. "
@@ -1773,11 +1783,18 @@ def run_planner_pipeline(
             ai_tab = AiMlTab.model_validate(raw["ai_ml"])
             fl_tab = FlagshipTab.model_validate(raw["flagship"])
         # Always enforce deterministic Data Science / AI/ML titles & safe defaults
+        # Strip/neutralize unsourced "minimizing human bias" claim if LLM emitted it
+        def _clean_bias(s: str) -> str:
+            if "minimizing human bias" in s.lower() or "reduces human bias" in s.lower():
+                return "Requires careful auditing for data bias and human oversight."
+            return s
+
         ds_tab = ds_tab.model_copy(
             update={
                 "title": ds_title,
                 "core_field_skills": ds_tab.core_field_skills or core_skills,
                 "platforms": ds_tab.platforms or [PlatformRoleRow(**p) for p in ds_platforms],
+                "current_and_future_landscape": [_clean_bias(x) for x in ds_tab.current_and_future_landscape],
             }
         )
         ai_tab = ai_tab.model_copy(
@@ -1785,6 +1802,11 @@ def run_planner_pipeline(
                 "title": ai_title,
                 "core_field_skills": ai_tab.core_field_skills or core_skills,
                 "platforms": ai_tab.platforms or [PlatformRoleRow(**p) for p in ai_platforms],
+                "current_and_future_landscape": [_clean_bias(x) for x in ai_tab.current_and_future_landscape],
+                "comparison": [
+                    row.model_copy(update={"data_science": _clean_bias(row.data_science), "ai_ml": _clean_bias(row.ai_ml)})
+                    for row in ai_tab.comparison
+                ],
             }
         )
         return {"data_science": ds_tab, "ai_ml": ai_tab, "flagship": fl_tab}

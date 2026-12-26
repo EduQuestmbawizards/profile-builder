@@ -28,15 +28,16 @@ type TabKey =
   | "summer"
   | "data"
   | "ai"
-  | "strategy";
+  | "strategy"
+  | string;
 
 const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: "overview", label: "1. Overview & Profile", icon: GraduationCap },
   { key: "competition", label: "2. Competitions", icon: Trophy },
   { key: "enrichment", label: "3. Academic Enrichment", icon: BookOpen },
   { key: "summer", label: "4. Summer & Scorecard", icon: Sun },
-  { key: "data", label: "5. Advanced Data Science", icon: LineChart },
-  { key: "ai", label: "6. Advanced AI/ML", icon: Cpu },
+  { key: "data", label: "5. Data Science", icon: LineChart },
+  { key: "ai", label: "6. AI/ML", icon: Cpu },
   { key: "strategy", label: "7. Flagship Project & Outcomes", icon: Flag },
 ];
 
@@ -189,6 +190,27 @@ export function ElitePlanner({
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 {displayLabel}
+              </button>
+            );
+          })}
+          {(c.custom_tabs ?? []).map((ct, idx) => {
+            const active = activeTab === ct.id;
+            return (
+              <button
+                key={ct.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(ct.id);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-xs transition-colors ${
+                  active
+                    ? "border-b-[3px] border-[#0D7377] bg-[#f0fdfa] font-bold text-[#0D7377]"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+                {`${8 + idx}. ${ct.title}`}
               </button>
             );
           })}
@@ -1081,6 +1103,73 @@ export function ElitePlanner({
             </ul>
           </Panel>
         </section>
+
+        {/* DYNAMIC ACTIVITY / CUSTOM TABS (e.g. Sports Opportunities, Debate & MUN) */}
+        {(c.custom_tabs ?? []).map((ct) => (
+          <section key={ct.id} className={activeTab === ct.id ? "block" : "hidden print:block"}>
+            <Panel title={ct.title} status={planner.status}>
+              {ct.checkpoint?.status === "paused" && ct.checkpoint.paused_reason && (
+                <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                  <strong>Research paused:</strong> {ct.checkpoint.paused_reason}
+                </div>
+              )}
+              {(!ct.items || ct.items.length === 0) ? (
+                <p className="text-sm text-slate-600">
+                  {ct.checkpoint?.paused_reason || "No opportunities found yet for this tab."}
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-[#e2e8f0]">
+                  <table className="w-full border-collapse text-left text-[13px]">
+                    <thead>
+                      <tr className="bg-[#e2e8f0] text-[#1B365D]">
+                        <th className="p-3 font-bold">Opportunity</th>
+                        <th className="p-3 font-bold">Category</th>
+                        <th className="p-3 font-bold">Eligibility</th>
+                        <th className="p-3 font-bold">Deadline</th>
+                        <th className="p-3 font-bold">Source</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ct.items.map((item, idx) => (
+                        <tr key={`${ct.id}-${item.catalog_id}-${idx}`} className={idx % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
+                          <td className="p-3 border-b border-[#e2e8f0] font-semibold text-[#0f172a]">
+                            <div>{item.name}</div>
+                            {item.verification_status === "watchlist" && (
+                              <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Watchlist
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 border-b border-[#e2e8f0]">{item.category}</td>
+                          <td className="p-3 border-b border-[#e2e8f0]">
+                            <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                              item.eligibility_status === "eligible"
+                                ? "bg-teal-100 text-[#0f766e]"
+                                : "bg-slate-100 text-slate-700"
+                            }`}>
+                              {item.eligibility_status === "eligible" ? "Eligible" : "Check eligibility"}
+                            </span>
+                            {item.eligibility && <div className="mt-1 text-xs text-slate-600">{item.eligibility}</div>}
+                          </td>
+                          <td className="p-3 border-b border-[#e2e8f0] text-xs">{item.deadline_text || "Check official page"}</td>
+                          <td className="p-3 border-b border-[#e2e8f0]">
+                            <SourceLinkBadge
+                              url={item.source_url}
+                              label={item.verification_status === "verified" ? "Verified source" : "Official source"}
+                            />
+                            {item.verification_note && (
+                              <div className="mt-1 text-[11px] text-slate-500">{item.verification_note}</div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          </section>
+        ))}
       </main>
 
       <footer className="bg-[#0f172a] px-6 py-5 text-xs text-slate-300">

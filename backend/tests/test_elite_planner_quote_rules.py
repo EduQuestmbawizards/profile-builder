@@ -349,3 +349,49 @@ def test_reverify_catalog_row_invented_quote_rejected_and_pauses_on_quota(db_url
         res_paused = pr.reverify_catalog_rows(conn, Settings(dev_api_mode="replay"), limit=5, opp_year=2027, batch_size=5)
         assert res_paused["paused"] is True
         assert "quota" in (res_paused["paused_reason"] or "").lower()
+
+
+def test_blog_knowledge_base_prep_sites_and_team_logistics_rejected():
+    from datetime import date
+    # Blog, knowledge-base, and prep sites must never count as official sources
+    assert pg._is_non_official_source("https://www.deltainstitute.co/blog-delta-institute/8-economics-internships-for-high-school-students") is True
+    assert pg._is_non_official_source("https://www.immerse.education/knowledge-base/15-economics-summer-schools-in-asia-for-high-school-students") is True
+    assert pg._is_non_official_source("https://www.econolympiadprep.com/qualifying") is True
+
+    # Items on those URLs get downgraded to watchlist with zero confirmed fields and eligibility 'unknown'
+    verified = pg._verify_item_accuracy(
+        PlannerItemView(
+            catalog_id="blog-1",
+            kind="summer",
+            name="Big 4 Work-Experience Program",
+            organizer="Delta Institute",
+            source_url="https://www.deltainstitute.co/blog-delta-institute/8-economics-internships-for-high-school-students",
+            eligibility="Open to high school students globally",
+            deadline_at="2027-01-01",
+            deadline_text="January 1, 2027",
+            confirmed_fields=["name", "cycle", "eligibility", "deadline"],
+        ),
+        date(2026, 12, 26),
+        opp_year=2027,
+    )
+    assert verified.verification_status == "watchlist"
+    assert verified.confirmed_fields == []
+    assert verified.eligibility_status == "unknown"
+
+    # Team-registration logistics sentence (e.g. WEC) must NOT confirm eligibility
+    wec_text = (
+        "World Economics Cup 2027. Individual students can pre-register but remain ineligible until they form a complete team. "
+        "School and Student Registration Deadline May 1, 2027."
+    )
+    cf = pg._evaluate_official_confirmation(
+        name="World Economics Cup",
+        opp_year=2027,
+        eligibility="High school students",
+        deadline_at="2027-05-01",
+        deadline_text="May 1, 2027",
+        official_text=wec_text,
+        eligibility_quote="Individual students can pre-register but remain ineligible until they form a complete team.",
+        deadline_quote="School and Student Registration Deadline May 1, 2027.",
+    )
+    assert "eligibility" not in cf
+    assert "deadline" in cf
