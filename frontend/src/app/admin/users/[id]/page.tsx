@@ -13,6 +13,7 @@ import {
   UserMe,
 } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
+import { CounsellorPlannerPanel } from "@/components/elite-planner/counsellor-planner-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -113,7 +114,15 @@ export default function AdminUserDetailPage() {
   const isSelf = target.id === adminUser.id;
 
   return (
-    <AppShell user={adminUser} navItems={[{ label: "Overview & Users", href: "/admin", active: true }]}>
+    <AppShell
+      user={adminUser}
+      navItems={[
+        { label: "Overview & Users", href: "/admin", active: true },
+        { label: "Catalog Review Queue", href: "/admin/catalog" },
+        { label: "Report v2 Content", href: "/admin/content" },
+        { label: "CDS Library", href: "/admin/cds" },
+      ]}
+    >
       <div className="space-y-6">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3">
@@ -508,6 +517,19 @@ export default function AdminUserDetailPage() {
                   ))}
                 </ul>
               )}
+            </CardContent>
+          </Card>
+        )}
+        {token && detail?.user?.role === "student" && (
+          <Card>
+            <CardHeader>
+              <CardTitle>EduQuest Elite Planner (Complete 7-Tab Report)</CardTitle>
+              <CardDescription>
+                View, edit, manually add rows (debounced autosave to Supabase), download HTML/PDF, or approve.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <CounsellorPlannerPanel token={token} studentId={userId} />
             </CardContent>
           </Card>
         )}

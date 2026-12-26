@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertCircle, Download, Loader2, Pencil, RefreshCw, Save, Sparkles, X } from "lucide-react";
+import { AlertCircle, Download, Loader2, Pencil, RefreshCw, Sparkles, X } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { api, getDestinationForUser, UserMe } from "@/lib/api";
 import { ElitePlanner } from "@/components/elite-planner/elite-planner";
+import { PlannerInlineEditor } from "@/components/elite-planner/planner-inline-editor";
 import { DecisionValue, PathwayDecisions, PlannerRecord } from "@/types/planner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,8 +24,6 @@ export default function StudentPlannerPage() {
   const [liveStep, setLiveStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [draftContent, setDraftContent] = useState<PlannerRecord["content"] | null>(null);
 
   const loadPlanner = useCallback(async (accessToken: string, studentId: string) => {
     const res = await fetch(`${API_BASE}/api/students/${studentId}/planner`, {
@@ -228,52 +227,6 @@ export default function StudentPlannerPage() {
     }
   }
 
-  function startEditing() {
-    if (!planner) return;
-    setDraftContent(JSON.parse(JSON.stringify(planner.content)) as PlannerRecord["content"]);
-    setEditing(true);
-    setError(null);
-  }
-
-  async function saveEdits() {
-    if (!token || !user || !draftContent) return;
-    setSavingEdit(true);
-    setError(null);
-    try {
-      const res = await fetch(`${API_BASE}/api/students/${user.id}/planner/content`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ content: draftContent }),
-      });
-      if (!res.ok) throw new Error(`Save failed (${res.status})`);
-      const updated = (await res.json()) as PlannerRecord;
-      setPlanner(updated);
-      setEditing(false);
-      setDraftContent(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save planner edits");
-    } finally {
-      setSavingEdit(false);
-    }
-  }
-
-  function updateDraftItem(
-    section: "enrichment" | "summer",
-    idx: number,
-    field: "name" | "eligibility" | "deadline_text" | "fees_text" | "why_it_matters" | "source_url",
-    value: string
-  ) {
-    setDraftContent((prev) => {
-      if (!prev) return prev;
-      const list = [...prev[section]];
-      list[idx] = { ...list[idx], [field]: value };
-      return { ...prev, [section]: list };
-    });
-  }
-
   return (
     <div className="relative">
       <div className="no-print flex flex-wrap items-center justify-end gap-2 bg-[#0f172a] px-4 py-2 text-xs text-slate-200 border-b border-slate-800">
@@ -285,8 +238,8 @@ export default function StudentPlannerPage() {
         <Button size="sm" variant="outline" className="h-7 text-xs bg-white/10 text-white border-white/20 hover:bg-white/20" onClick={() => handleGenerate()} disabled={generating}>
           <RefreshCw className={`h-3.5 w-3.5 ${generating ? "animate-spin" : ""}`} /> Regenerate
         </Button>
-        <Button size="sm" variant="outline" className="h-7 text-xs bg-teal-500/20 text-teal-100 border-teal-400/40 hover:bg-teal-500/30" onClick={editing ? () => setEditing(false) : startEditing}>
-          {editing ? <><X className="h-3.5 w-3.5" /> Close Editor</> : <><Pencil className="h-3.5 w-3.5" /> Edit Planner</>}
+        <Button size="sm" variant="outline" className="h-7 text-xs bg-teal-500/20 text-teal-100 border-teal-400/40 hover:bg-teal-500/30" onClick={() => setEditing((v) => !v)}>
+          {editing ? <><X className="h-3.5 w-3.5" /> Close Editor</> : <><Pencil className="h-3.5 w-3.5" /> Edit / Add Rows</>}
         </Button>
         <Button size="sm" variant="outline" className="h-7 text-xs bg-white/10 text-white border-white/20 hover:bg-white/20" onClick={handleDownloadHtml}>
           <Download className="h-3.5 w-3.5" /> Download HTML
@@ -309,47 +262,15 @@ export default function StudentPlannerPage() {
           {liveStep}
         </div>
       )}
-      {editing && draftContent && (
-        <div className="no-print mx-auto max-w-6xl m-4 rounded-xl border border-teal-200 bg-white p-5 shadow-md space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-            <h2 className="text-base font-bold text-[#1B365D]">Edit Elite Planner</h2>
-            <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => setEditing(false)}>Cancel</Button>
-              <Button size="sm" onClick={saveEdits} disabled={savingEdit}>
-                <Save className="h-3.5 w-3.5" /> {savingEdit ? "Saving…" : "Save Changes"}
-              </Button>
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
-            <label className="font-medium text-slate-700">
-              Roadmap Title
-              <input className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm" value={draftContent.roadmap_title} onChange={(e) => setDraftContent({ ...draftContent, roadmap_title: e.target.value })} />
-            </label>
-            <label className="font-medium text-slate-700">
-              Pathway Formula
-              <input className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm" value={draftContent.pathway_formula} onChange={(e) => setDraftContent({ ...draftContent, pathway_formula: e.target.value })} />
-            </label>
-            <label className="font-medium text-slate-700">
-              Student Class
-              <input className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm" value={draftContent.student_class} onChange={(e) => setDraftContent({ ...draftContent, student_class: e.target.value })} />
-            </label>
-          </div>
-          {(["enrichment", "summer"] as const).map((sec) =>
-            draftContent[sec].length > 0 ? (
-              <div key={sec} className="space-y-2 border-t border-slate-200 pt-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-[#0f766e]">{sec} ({draftContent[sec].length})</h3>
-                {draftContent[sec].map((it, idx) => (
-                  <div key={it.catalog_id || idx} className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3 text-xs">
-                    <input className="rounded border border-slate-300 bg-white px-2 py-1" placeholder="Name" value={it.name} onChange={(e) => updateDraftItem(sec, idx, "name", e.target.value)} />
-                    <input className="rounded border border-slate-300 bg-white px-2 py-1" placeholder="Deadline" value={it.deadline_text} onChange={(e) => updateDraftItem(sec, idx, "deadline_text", e.target.value)} />
-                    <input className="rounded border border-slate-300 bg-white px-2 py-1" placeholder="Source URL" value={it.source_url || ""} onChange={(e) => updateDraftItem(sec, idx, "source_url", e.target.value)} />
-                    <input className="rounded border border-slate-300 bg-white px-2 py-1 sm:col-span-2" placeholder="Eligibility" value={it.eligibility} onChange={(e) => updateDraftItem(sec, idx, "eligibility", e.target.value)} />
-                    <input className="rounded border border-slate-300 bg-white px-2 py-1" placeholder="Fees" value={it.fees_text} onChange={(e) => updateDraftItem(sec, idx, "fees_text", e.target.value)} />
-                  </div>
-                ))}
-              </div>
-            ) : null
-          )}
+      {editing && token && user && (
+        <div className="no-print mx-auto max-w-6xl m-4">
+          <PlannerInlineEditor
+            token={token}
+            studentId={user.id}
+            initialContent={planner.content}
+            onSaved={(updated) => setPlanner(updated)}
+            onClose={() => setEditing(false)}
+          />
         </div>
       )}
       <ElitePlanner

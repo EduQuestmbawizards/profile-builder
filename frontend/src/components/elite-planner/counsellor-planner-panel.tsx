@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Download } from "lucide-react";
+import { CheckCircle2, Download, Pencil } from "lucide-react";
 import { ElitePlanner } from "@/components/elite-planner/elite-planner";
+import { PlannerInlineEditor } from "@/components/elite-planner/planner-inline-editor";
 import { Button } from "@/components/ui/button";
 import type { PlannerRecord } from "@/types/planner";
 
@@ -28,6 +29,7 @@ export function CounsellorPlannerPanel({
   const [error, setError] = useState<string | null>(null);
   const [acknowledge, setAcknowledge] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   async function loadPlanner() {
@@ -153,7 +155,11 @@ export function CounsellorPlannerPanel({
             </label>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
+            <Pencil className="h-4 w-4" />
+            {editing ? "Close Editor" : "Edit / Add Rows"}
+          </Button>
           <Button variant="outline" size="sm" onClick={handleDownloadHtml}>
             <Download className="h-4 w-4" />
             Download HTML
@@ -184,6 +190,16 @@ export function CounsellorPlannerPanel({
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {error}
         </div>
+      )}
+
+      {editing && (
+        <PlannerInlineEditor
+          token={token}
+          studentId={studentId}
+          initialContent={planner.content}
+          onSaved={(updated) => setPlanner(updated as PlannerRecord & { review_summary?: ReviewSummary })}
+          onClose={() => setEditing(false)}
+        />
       )}
 
       <ElitePlanner planner={planner} />
