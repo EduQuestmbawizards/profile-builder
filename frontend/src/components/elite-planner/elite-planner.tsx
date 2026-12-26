@@ -685,10 +685,10 @@ export function ElitePlanner({
           </Panel>
         </section>
 
-        {/* TAB 5: Advanced Data Science */}
+        {/* TAB 5: Data Science */}
         <section className={activeTab === "data" ? "block" : "hidden print:block"}>
           <Panel
-            title={c.data_science.title || "Pathway 1"}
+            title={c.data_science.title || "Data Science"}
             status={planner.status}
             headerAction={
               <DecisionSelect
@@ -702,6 +702,34 @@ export function ElitePlanner({
             {c.data_science.why_builds_profile.map((p, i) => (
               <p key={i} className="text-sm leading-relaxed mb-2">{p}</p>
             ))}
+
+            {c.data_science.current_and_future_landscape && c.data_science.current_and_future_landscape.length > 0 && (
+              <div className="my-4 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                <h4 className="font-heading text-sm font-bold text-[#1B365D] mb-2">Now &amp; Where It Is Heading</h4>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-slate-700">
+                  {c.data_science.current_and_future_landscape.map((item, i) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {c.data_science.benefits_for_student && c.data_science.benefits_for_student.length > 0 && (
+              <div className="my-4 rounded-[12px] border border-teal-200 bg-[#f0fdfa] p-4">
+                <h4 className="font-heading text-sm font-bold text-[#0f766e] mb-2">Benefits for Your Studies, Profile &amp; Career</h4>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-[#0f172a]">
+                  {c.data_science.benefits_for_student.map((item, i) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {c.data_science.core_field_skills && c.data_science.core_field_skills.length > 0 && (
+              <div className="my-4 rounded-[12px] border border-amber-200 bg-amber-50/60 p-4">
+                <h4 className="font-heading text-sm font-bold text-amber-900 mb-2">Core Field Skills to Keep Building</h4>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-amber-950">
+                  {c.data_science.core_field_skills.map((item, i) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
+            )}
+
             <FlowChain steps={c.data_science.progression_flow} />
 
             <h4 className="font-heading text-base font-bold text-[#0D7377] mt-5 mb-2">
@@ -761,15 +789,51 @@ export function ElitePlanner({
             <div className="grid gap-4 md:grid-cols-2 my-5">
               {c.data_science.projects.map((p, i) => (
                 <div key={i} className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
-                  <h4 className="font-heading text-base font-bold text-[#0D7377] mb-1">{p.title}</h4>
+                  <div className="flex items-start justify-between gap-2 mb-1">
+                    <h4 className="font-heading text-base font-bold text-[#0D7377]">{p.title}</h4>
+                    {p.level && (
+                      <span className="shrink-0 rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-[#0f766e]">
+                        {p.level}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm font-medium text-[#0f172a]">{p.research_question}</p>
                   <ul className="mt-2 list-disc pl-5 text-xs text-slate-700 space-y-0.5">
                     {p.methods_or_variables.map((m, mi) => <li key={mi}>{m}</li>)}
                   </ul>
+                  {p.datasets_or_tools && p.datasets_or_tools.length > 0 && (
+                    <p className="mt-2 text-xs text-slate-700">
+                      <span className="font-semibold text-[#1B365D]">Free datasets/tools:</span> {p.datasets_or_tools.join(", ")}
+                    </p>
+                  )}
+                  {p.steps && p.steps.length > 0 && <FlowChain steps={p.steps} />}
                   <p className="mt-2 text-xs font-semibold text-[#1B365D]">Demonstrates: {p.demonstrates}</p>
                 </div>
               ))}
             </div>
+
+            {c.data_science.starting_roadmap && (
+              <div className="my-5 grid gap-4 md:grid-cols-3">
+                <div className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                  <h4 className="font-heading text-sm font-bold text-[#1B365D] mb-2">First 30 Days</h4>
+                  <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
+                    {c.data_science.starting_roadmap.first_30_days.map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+                <div className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                  <h4 className="font-heading text-sm font-bold text-[#1B365D] mb-2">3 Months</h4>
+                  <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
+                    {c.data_science.starting_roadmap.months_3.map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+                <div className="rounded-[12px] border border-teal-200 bg-[#f0fdfa] p-4">
+                  <h4 className="font-heading text-sm font-bold text-[#0f766e] mb-2">12 Months</h4>
+                  <ul className="list-disc pl-5 text-xs text-[#0f172a] space-y-1">
+                    {c.data_science.starting_roadmap.months_12.map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+              </div>
+            )}
 
             <div className="overflow-x-auto rounded-lg border border-[#e2e8f0] my-5">
               <table className="w-full border-collapse text-left text-[13px]">
@@ -791,14 +855,17 @@ export function ElitePlanner({
             </div>
 
             <QuoteBox>&ldquo;{c.data_science.narrative_quote}&rdquo;</QuoteBox>
+            {c.data_science.closing_message && (
+              <p className="text-sm text-slate-700 mt-3">{c.data_science.closing_message}</p>
+            )}
             <FlowChain steps={c.data_science.positioning_flow} />
           </Panel>
         </section>
 
-        {/* TAB 6: Advanced AI/ML */}
+        {/* TAB 6: AI/ML */}
         <section className={activeTab === "ai" ? "block" : "hidden print:block"}>
           <Panel
-            title={c.ai_ml.title || "Pathway 2"}
+            title={c.ai_ml.title || "AI/ML"}
             status={planner.status}
             headerAction={
               <DecisionSelect
@@ -812,6 +879,34 @@ export function ElitePlanner({
             {c.ai_ml.why_makes_sense.map((p, i) => (
               <p key={i} className="text-sm leading-relaxed mb-2">{p}</p>
             ))}
+
+            {c.ai_ml.current_and_future_landscape && c.ai_ml.current_and_future_landscape.length > 0 && (
+              <div className="my-4 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                <h4 className="font-heading text-sm font-bold text-[#1B365D] mb-2">Now &amp; Where It Is Heading</h4>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-slate-700">
+                  {c.ai_ml.current_and_future_landscape.map((item, i) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {c.ai_ml.benefits_for_student && c.ai_ml.benefits_for_student.length > 0 && (
+              <div className="my-4 rounded-[12px] border border-teal-200 bg-[#f0fdfa] p-4">
+                <h4 className="font-heading text-sm font-bold text-[#0f766e] mb-2">Benefits for Your Studies, Profile &amp; Career</h4>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-[#0f172a]">
+                  {c.ai_ml.benefits_for_student.map((item, i) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {c.ai_ml.core_field_skills && c.ai_ml.core_field_skills.length > 0 && (
+              <div className="my-4 rounded-[12px] border border-amber-200 bg-amber-50/60 p-4">
+                <h4 className="font-heading text-sm font-bold text-amber-900 mb-2">Core Field Skills to Keep Building</h4>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-amber-950">
+                  {c.ai_ml.core_field_skills.map((item, i) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
+            )}
+
             <ul className="list-disc pl-6 space-y-1 text-sm my-4">
               {c.ai_ml.application_bullets.map((b, i) => <li key={i}>{b}</li>)}
             </ul>
@@ -851,13 +946,69 @@ export function ElitePlanner({
             <div className="grid gap-4 md:grid-cols-2 my-5">
               {c.ai_ml.projects.map((p, i) => (
                 <div key={i} className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
-                  <h4 className="font-heading text-base font-bold text-[#0D7377] mb-1">{p.title}</h4>
+                  <div className="flex items-start justify-between gap-2 mb-1">
+                    <h4 className="font-heading text-base font-bold text-[#0D7377]">{p.title}</h4>
+                    {p.level && (
+                      <span className="shrink-0 rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-[#0f766e]">
+                        {p.level}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm font-medium">{p.research_question}</p>
+                  {p.datasets_or_tools && p.datasets_or_tools.length > 0 && (
+                    <p className="mt-2 text-xs text-slate-700">
+                      <span className="font-semibold text-[#1B365D]">Free datasets/tools:</span> {p.datasets_or_tools.join(", ")}
+                    </p>
+                  )}
                   {p.steps && p.steps.length > 0 && <FlowChain steps={p.steps} />}
                   <p className="mt-2 text-xs font-semibold text-[#1B365D]">Demonstrates: {p.demonstrates}</p>
                 </div>
               ))}
             </div>
+
+            {c.ai_ml.platforms && c.ai_ml.platforms.length > 0 && (
+              <div className="overflow-x-auto rounded-lg border border-[#e2e8f0] my-5">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="bg-[#e2e8f0] text-[#1B365D]">
+                      <th className="p-3 font-bold">Platform</th>
+                      <th className="p-3 font-bold">Role</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {c.ai_ml.platforms.map((pl, i) => (
+                      <tr key={i} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
+                        <td className="p-3 border-b border-[#e2e8f0] font-semibold">{pl.platform}</td>
+                        <td className="p-3 border-b border-[#e2e8f0]">{pl.role}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {c.ai_ml.starting_roadmap && (
+              <div className="my-5 grid gap-4 md:grid-cols-3">
+                <div className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                  <h4 className="font-heading text-sm font-bold text-[#1B365D] mb-2">First 30 Days</h4>
+                  <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
+                    {c.ai_ml.starting_roadmap.first_30_days.map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+                <div className="rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                  <h4 className="font-heading text-sm font-bold text-[#1B365D] mb-2">3 Months</h4>
+                  <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
+                    {c.ai_ml.starting_roadmap.months_3.map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+                <div className="rounded-[12px] border border-teal-200 bg-[#f0fdfa] p-4">
+                  <h4 className="font-heading text-sm font-bold text-[#0f766e] mb-2">12 Months</h4>
+                  <ul className="list-disc pl-5 text-xs text-[#0f172a] space-y-1">
+                    {c.ai_ml.starting_roadmap.months_12.map((s, i) => <li key={i}>{s}</li>)}
+                  </ul>
+                </div>
+              </div>
+            )}
 
             <div className="overflow-x-auto rounded-lg border border-[#e2e8f0] my-5">
               <table className="w-full border-collapse text-left text-[13px]">
@@ -882,6 +1033,9 @@ export function ElitePlanner({
 
             <FlowChain steps={c.ai_ml.pathway_flow} />
             <QuoteBox>&ldquo;{c.ai_ml.narrative_quote}&rdquo;</QuoteBox>
+            {c.ai_ml.closing_message && (
+              <p className="text-sm text-slate-700 mb-2">{c.ai_ml.closing_message}</p>
+            )}
             <p className="text-sm text-slate-700"><strong>Recommended positioning:</strong> {c.ai_ml.recommended_positioning}</p>
           </Panel>
         </section>

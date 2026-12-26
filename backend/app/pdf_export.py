@@ -612,16 +612,24 @@ def build_planner_html(planner_row: dict[str, Any]) -> str:
   <section><h2>3. Academic Enrichment</h2>{enr_html}</section>
   <section class="page-break"><h2>4. Summer {year} &amp; Scorecard</h2>{sum_html}</section>
 
-  <section class="page-break"><h2>5. {_esc(ds.get('title') or 'Pathway 1')}</h2>
+  <section class="page-break"><h2>5. {_esc(ds.get('title') or 'Data Science')}</h2>
     <div class="callout"><strong>Strong statement:</strong> {_esc(ds.get('strong_statement'))}</div>
+    {('<h3>Now &amp; Where It Is Heading</h3><ul>' + ''.join(f'<li>{_esc(b)}</li>' for b in (ds.get('current_and_future_landscape') or [])) + '</ul>') if ds.get('current_and_future_landscape') else ''}
+    {('<h3>Benefits</h3><ul>' + ''.join(f'<li>{_esc(b)}</li>' for b in (ds.get('benefits_for_student') or [])) + '</ul>') if ds.get('benefits_for_student') else ''}
+    {('<h3>Core Field Skills</h3><ul>' + ''.join(f'<li>{_esc(b)}</li>' for b in (ds.get('core_field_skills') or [])) + '</ul>') if ds.get('core_field_skills') else ''}
     <ul>{''.join(f'<li>{_esc(b)}</li>' for b in (ds.get('future_facing_bullets') or []))}</ul>
     <p><em>{_esc(ds.get('narrative_quote'))}</em></p>
+    {(f"<p>{_esc(ds.get('closing_message'))}</p>") if ds.get('closing_message') else ''}
   </section>
 
-  <section><h2>6. {_esc(ai.get('title') or 'Pathway 2')}</h2>
+  <section><h2>6. {_esc(ai.get('title') or 'AI/ML')}</h2>
     <div class="callout"><strong>Strong framing:</strong> {_esc(ai.get('strong_framing'))}</div>
+    {('<h3>Now &amp; Where It Is Heading</h3><ul>' + ''.join(f'<li>{_esc(b)}</li>' for b in (ai.get('current_and_future_landscape') or [])) + '</ul>') if ai.get('current_and_future_landscape') else ''}
+    {('<h3>Benefits</h3><ul>' + ''.join(f'<li>{_esc(b)}</li>' for b in (ai.get('benefits_for_student') or [])) + '</ul>') if ai.get('benefits_for_student') else ''}
+    {('<h3>Core Field Skills</h3><ul>' + ''.join(f'<li>{_esc(b)}</li>' for b in (ai.get('core_field_skills') or [])) + '</ul>') if ai.get('core_field_skills') else ''}
     <ul>{''.join(f'<li>{_esc(b)}</li>' for b in (ai.get('application_bullets') or []))}</ul>
     <p><em>{_esc(ai.get('narrative_quote'))}</em></p>
+    {(f"<p>{_esc(ai.get('closing_message'))}</p>") if ai.get('closing_message') else ''}
   </section>
 
   <section><h2>7. Flagship Project &amp; Outcomes</h2>

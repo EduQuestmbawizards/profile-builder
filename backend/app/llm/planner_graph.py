@@ -91,83 +91,150 @@ class _PlannerState(TypedDict, total=False):
     content: PlannerContent
 
 
-def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[str, str]]]:
-    """Deterministically select two dynamic pathway tab names and relevant platforms from the student's profile.
-    Target major is the primary driver; never invents interests from blank fields.
-    Uses Data Science / AI/ML ONLY when the profile supports it.
+def choose_pathway_details(profile: dict[str, Any]) -> dict[str, Any]:
+    """Always return 'Data Science' (Tab 5) and 'AI/ML' (Tab 6) tailored to the student's target major.
+    - Uses target_major (or intended_major/field) for titles like 'Data Science in Medicine', 'AI/ML in Law'.
+    - If blank, uses general wording ('Data Science Foundations', 'AI/ML Foundations') and never invents interests.
+    - Returns field- and tab-appropriate platforms plus core field skills to preserve inside the tabs.
     """
     goals = profile.get("goals") if isinstance(profile.get("goals"), dict) else {}
     primary = str(goals.get("target_major") or goals.get("intended_major") or goals.get("field") or "").strip()
-    secondary = " ".join(
-        str(x).strip()
-        for x in [
-            goals.get("primary_goal") or "",
-            goals.get("favourite_subjects") or "",
-            profile.get("interests") or "",
-            profile.get("hobbies") or "",
-        ]
-        if str(x).strip()
-    )
-    blob = (primary or secondary).lower()
+    label = primary
+    ds_title = f"Data Science in {label}" if label else "Data Science Foundations"
+    ai_title = f"AI/ML in {label}" if label else "AI/ML Foundations"
+
+    blob = label.lower()
     if has_word(blob, ("finance", "investment", "banking", "accounting", "actuarial", "economics", "business")):
-        return (
-            "Financial Modelling",
-            "Investment Research",
-            [
-                {"platform": "Corporate Finance Institute", "role": "Excel & financial modelling foundations"},
-                {"platform": "Coursera", "role": "Corporate finance & valuation courses"},
-                {"platform": "edX", "role": "Macroeconomics & markets coursework"},
+        return {
+            "field_label": label,
+            "ds_title": ds_title,
+            "ai_title": ai_title,
+            "ds_platforms": [
+                {"platform": "Corporate Finance Institute", "role": "Excel, financial modelling & accounting foundations"},
+                {"platform": "Coursera", "role": "Finance analytics & econometrics coursework"},
+                {"platform": "Kaggle", "role": "Public market, macro & credit-risk datasets"},
             ],
-        )
+            "ai_platforms": [
+                {"platform": "Coursera", "role": "Machine learning for finance & forecasting intros"},
+                {"platform": "edX", "role": "Python, statistics & quantitative finance modules"},
+                {"platform": "Hugging Face", "role": "Open NLP tools for earnings-call & policy text analysis"},
+            ],
+            "core_field_skills": [
+                "Financial modelling and spreadsheet literacy (income statement, balance sheet, cash flow)",
+                "Valuation fundamentals and reading annual reports",
+                "Statistical reasoning, risk assessment, and clear written memos",
+            ],
+        }
     if has_word(blob, ("medicine", "doctor", "mbbs", "pre-med", "biology", "biomedical", "public health")):
-        return (
-            "Clinical & Public Health Research",
-            "Biomedical & Health Analytics",
-            [
-                {"platform": "Coursera", "role": "Epidemiology & public health specializations"},
-                {"platform": "edX", "role": "Molecular biology & clinical research basics"},
-                {"platform": "PubMed", "role": "Peer-reviewed literature review"},
+        return {
+            "field_label": label,
+            "ds_title": ds_title,
+            "ai_title": ai_title,
+            "ds_platforms": [
+                {"platform": "Coursera", "role": "Biostatistics & epidemiology data analysis"},
+                {"platform": "edX", "role": "Health data science & R/Python fundamentals"},
+                {"platform": "WHO Global Health Observatory", "role": "Free public health & disease-burden datasets"},
             ],
-        )
-    if has_word(blob, ("design", "architecture", "ux", "ui", "graphic", "fashion", "fine art", "visual art")):
-        return (
-            "Visual & UX Design Portfolio",
-            "Human-Centred & Product Design",
-            [
-                {"platform": "Figma Learn", "role": "Prototyping & UI systems"},
-                {"platform": "Interaction Design Foundation", "role": "Human-centred design principles"},
-                {"platform": "Coursera", "role": "Design thinking & portfolio capstone"},
+            "ai_platforms": [
+                {"platform": "Coursera", "role": "AI for medicine & clinical decision-support intros"},
+                {"platform": "PubMed", "role": "Peer-reviewed biomedical & medical-AI literature"},
+                {"platform": "Google Colab", "role": "Free notebooks for medical-imaging & tabular prototypes"},
             ],
-        )
+            "core_field_skills": [
+                "Biology, chemistry, and human physiology fundamentals",
+                "Reading scientific papers critically (study design, bias, sample size)",
+                "Medical ethics, patient privacy, and clear science communication",
+            ],
+        }
     if has_word(blob, ("law", "legal", "political", "international relations", "policy", "debate", "mun")):
-        return (
-            "Policy Research & Advocacy",
-            "Legal Reasoning & Debate",
-            [
-                {"platform": "Coursera", "role": "Public policy & constitutional law intros"},
-                {"platform": "edX", "role": "International relations & ethics"},
-                {"platform": "SSRN", "role": "Working papers & policy briefs"},
+        return {
+            "field_label": label,
+            "ds_title": ds_title,
+            "ai_title": ai_title,
+            "ds_platforms": [
+                {"platform": "Coursera", "role": "Quantitative methods for public policy & social science"},
+                {"platform": "edX", "role": "Policy analytics & constitutional/legal reasoning"},
+                {"platform": "Our World in Data", "role": "Free cross-country governance & social datasets"},
             ],
-        )
+            "ai_platforms": [
+                {"platform": "SSRN", "role": "Working papers on AI governance, law & ethics"},
+                {"platform": "Coursera", "role": "AI ethics, privacy & natural-language text analysis"},
+                {"platform": "Hugging Face", "role": "Open document-analysis demos for legislative text"},
+            ],
+            "core_field_skills": [
+                "Close reading of statutes, cases, and primary policy documents",
+                "Structured legal writing, argumentation, and citation discipline",
+                "Critical evaluation of fairness, accountability, and evidence",
+            ],
+        }
+    if has_word(blob, ("design", "architecture", "ux", "ui", "graphic", "fashion", "fine art", "visual art")):
+        return {
+            "field_label": label,
+            "ds_title": ds_title,
+            "ai_title": ai_title,
+            "ds_platforms": [
+                {"platform": "Interaction Design Foundation", "role": "UX research, usability metrics & human-centred design"},
+                {"platform": "Coursera", "role": "User-research data analysis & A/B testing basics"},
+                {"platform": "Google Forms & Sheets", "role": "Free survey collection & usability data analysis"},
+            ],
+            "ai_platforms": [
+                {"platform": "Figma Learn", "role": "Prototyping, design systems & AI-assisted workflows"},
+                {"platform": "Google Teachable Machine", "role": "No-code ML experiments for interactive prototypes"},
+                {"platform": "Coursera", "role": "Human-AI interaction & creative computing intros"},
+            ],
+            "core_field_skills": [
+                "Visual composition, typography, and rapid sketching/wireframing",
+                "User interviewing, empathy mapping, and iterative prototyping",
+                "Portfolio storytelling and critiquing work constructively",
+            ],
+        }
     if has_word(blob, ("computer science", "software", "data science", "artificial intelligence", "machine learning", "ai/ml", "coding", "robotics")):
-        return (
-            "Advanced Data Science",
-            "Advanced AI/ML",
-            [
-                {"platform": "Aptech Learning", "role": "Structured classroom foundation"},
-                {"platform": "Coursera", "role": "Data science & ML specializations"},
-                {"platform": "Kaggle", "role": "Datasets & reproducible notebooks"},
+        return {
+            "field_label": label,
+            "ds_title": ds_title,
+            "ai_title": ai_title,
+            "ds_platforms": [
+                {"platform": "Kaggle", "role": "Real-world datasets, notebooks & SQL/Python practice"},
+                {"platform": "Coursera", "role": "Data science & statistical inference specializations"},
+                {"platform": "edX", "role": "Probability, databases & data-engineering modules"},
             ],
-        )
-    label = primary or "Interdisciplinary"
-    return (
-        f"{label} Foundations",
-        f"Applied {label} Research",
-        [
-            {"platform": "Coursera", "role": "Foundational university courses"},
-            {"platform": "edX", "role": "Guided academic modules"},
+            "ai_platforms": [
+                {"platform": "fast.ai", "role": "Practical deep learning & model-evaluation courses"},
+                {"platform": "Hugging Face", "role": "Open-source models, datasets & NLP/vision tutorials"},
+                {"platform": "Google Colab", "role": "Free GPU notebooks for training small experiments"},
+            ],
+            "core_field_skills": [
+                "Programming fundamentals (Python, data structures, algorithms)",
+                "Linear algebra, probability, and version control (Git)",
+                "Testing, debugging, and writing clean technical documentation",
+            ],
+        }
+    return {
+        "field_label": label,
+        "ds_title": ds_title,
+        "ai_title": ai_title,
+        "ds_platforms": [
+            {"platform": "Coursera", "role": "Foundational data literacy & statistics courses"},
+            {"platform": "Kaggle", "role": "Free beginner datasets & guided Python notebooks"},
+            {"platform": "Our World in Data", "role": "Open datasets for exploratory research projects"},
         ],
-    )
+        "ai_platforms": [
+            {"platform": "edX", "role": "Introductory AI concepts & Python programming"},
+            {"platform": "Google Teachable Machine", "role": "Hands-on no-code machine learning experiments"},
+            {"platform": "Google Colab", "role": "Free browser-based notebooks for small prototypes"},
+        ],
+        "core_field_skills": [
+            "Clear writing, structured research, and critical reading",
+            "Quantitative literacy (spreadsheets, graphs, basic statistics)",
+            "Curiosity-driven project planning and documenting what you learn",
+        ],
+    }
+
+
+def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[str, str]]]:
+    """Backwards-compatible 3-tuple wrapper around choose_pathway_details()."""
+    d = choose_pathway_details(profile)
+    return (d["ds_title"], d["ai_title"], d["ds_platforms"])
 
 
 def _derive_student_fields(profile: dict[str, Any]) -> set[str]:
@@ -1638,61 +1705,89 @@ def run_planner_pipeline(
                     "flagship": FlagshipTab.model_validate(existing_content["flagship"]),
                 }
         if on_step:
-            on_step("Generating tailored pathway tabs")
-        p1_title, p2_title, matched_platforms = choose_pathway_pair(state["raw_profile"])
-        platforms = matched_platforms or [p.model_dump() for p in _load_platforms(conn)]
+            on_step("Generating Data Science & AI/ML tabs")
+        details = choose_pathway_details(state["raw_profile"])
+        ds_title = details["ds_title"]
+        ai_title = details["ai_title"]
+        ds_platforms = details["ds_platforms"] or [p.model_dump() for p in _load_platforms(conn)]
+        ai_platforms = details["ai_platforms"] or ds_platforms
+        core_skills = details["core_field_skills"]
+        field_label = details["field_label"] or "general academic and career paths"
         prompt = (
-            f"Build Tabs 5, 6, and 7 strictly tailored to target_field='{state['target_field']}'. "
-            f"Tab 5 MUST be titled '{p1_title}' (stored in JSON key 'data_science'). "
-            f"Tab 6 MUST be titled '{p2_title}' (stored in JSON key 'ai_ml'). "
-            "Do NOT write about Data Science or AI/ML unless the chosen pathway titles are Data Science / AI/ML. "
-            "NEVER treat a blank field as an interest or strength. "
+            f"Build Tabs 5, 6, and 7 ('{ds_title}', '{ai_title}', and Flagship Project) strictly tailored to target_field='{field_label}'. "
+            f"Tab 5 MUST be titled '{ds_title}' (JSON key 'data_science'). "
+            f"Tab 6 MUST be titled '{ai_title}' (JSON key 'ai_ml'). "
+            "RULES (MANDATORY): "
+            "- Explain how Data Science / AI/ML is used NOW in this field and where it is heading (as general guidance unless citing a source URL). "
+            "- List concrete benefits for this student's studies, profile, and future careers. "
+            "- Provide 4 beginner-to-advanced field-specific projects per tab, each with 'level', 'steps', and free 'datasets_or_tools'. "
+            "- Provide a 'starting_roadmap' with 'first_30_days', 'months_3', and 'months_12' based on the student's grade and current skills. "
+            "- Include a short 'core_field_skills' list inside BOTH tabs (e.g. financial modelling for finance, close reading for law) so core discipline advice is preserved. "
+            "- Include a motivating but honest 'closing_message' on BOTH tabs. "
+            "- NEVER invent statistics, salary numbers, or admission promises. Do NOT say AI/ML is required for every career. "
+            "- NEVER treat a blank profile field as an interest or strength. "
+            "- Use 'ds_platforms' verbatim inside data_science.platforms and 'ai_platforms' verbatim inside ai_ml.platforms. "
             "Return a SINGLE JSON OBJECT with EXACTLY these keys and types:\n"
-            '{"data_science": {"title": str, "why_builds_profile": [str], "progression_flow": [str], '
-            '"future_facing_bullets": [str] (8-10 items), "weak_statement": str, "strong_statement": str, '
+            '{"data_science": {"title": str, "why_builds_profile": [str], "current_and_future_landscape": [str], '
+            '"benefits_for_student": [str], "core_field_skills": [str], "progression_flow": [str], '
+            '"future_facing_bullets": [str] (6-10 items), "weak_statement": str, "strong_statement": str, '
             '"strength_bridge": [{"existing_strength": str, "adds": str, "resulting_profile": str}], '
             '"profile_a": str, "profile_b": [str], '
-            '"projects": [{"title": str, "research_question": str, "methods_or_variables": [str], "demonstrates": str, "steps": [str]}] (4 items), '
-            '"platforms": [{"platform": str, "role": str}], "narrative_quote": str, "positioning_flow": [str]}, '
-            '"ai_ml": {"title": str, "why_makes_sense": [str], "application_bullets": [str], '
+            '"projects": [{"title": str, "level": str, "research_question": str, "methods_or_variables": [str], "datasets_or_tools": [str], "demonstrates": str, "steps": [str]}] (4 items), '
+            '"platforms": [{"platform": str, "role": str}], '
+            '"starting_roadmap": {"first_30_days": [str], "months_3": [str], "months_12": [str]}, '
+            '"narrative_quote": str, "closing_message": str, "positioning_flow": [str]}, '
+            '"ai_ml": {"title": str, "why_makes_sense": [str], "current_and_future_landscape": [str], '
+            '"benefits_for_student": [str], "core_field_skills": [str], "application_bullets": [str], '
             '"strength_bridge": [{"existing_strength": str, "adds": str, "resulting_profile": str}], '
             '"weak_framing": str, "strong_framing": str, '
-            '"projects": [{"title": str, "research_question": str, "methods_or_variables": [str], "demonstrates": str, "steps": [str]}] (4 items), '
+            '"projects": [{"title": str, "level": str, "research_question": str, "methods_or_variables": [str], "datasets_or_tools": [str], "demonstrates": str, "steps": [str]}] (4 items), '
+            '"platforms": [{"platform": str, "role": str}], '
             '"comparison": [{"dimension": str, "data_science": str, "ai_ml": str}] (8 items), '
-            '"pathway_flow": [str], "narrative_quote": str, "recommended_positioning": str}, '
+            '"starting_roadmap": {"first_30_days": [str], "months_3": [str], "months_12": [str]}, '
+            '"pathway_flow": [str], "narrative_quote": str, "closing_message": str, "recommended_positioning": str}, '
             '"flagship": {"recommendation": str, "option_1_title": str, "option_1_body": str, '
             '"option_2_title": str, "option_2_body": str, "stage_two_flow": [str], '
-            '"spike_mapping": [str], "narrative_quote": str, "outcomes_checklist": [str] (7 items)}}. '
-            "Use the provided platforms list verbatim inside data_science.platforms."
+            '"spike_mapping": [str], "narrative_quote": str, "outcomes_checklist": [str] (7 items)}}.'
         )
-        raw = _call_validated(
-            prompt,
-            {
-                "profile": state["sanitized"],
-                "target_field": state["target_field"],
-                "platforms": platforms,
-            },
-            settings=settings,
-            prefer_strong=True,
-        )
+        payload = {
+            "profile": state["sanitized"],
+            "target_field": field_label,
+            "ds_platforms": ds_platforms,
+            "ai_platforms": ai_platforms,
+            "core_field_skills": core_skills,
+        }
+        raw = _call_validated(prompt, payload, settings=settings, prefer_strong=True)
         try:
-            return {
-                "data_science": DataScienceTab.model_validate(raw["data_science"]),
-                "ai_ml": AiMlTab.model_validate(raw["ai_ml"]),
-                "flagship": FlagshipTab.model_validate(raw["flagship"]),
-            }
+            ds_tab = DataScienceTab.model_validate(raw["data_science"])
+            ai_tab = AiMlTab.model_validate(raw["ai_ml"])
+            fl_tab = FlagshipTab.model_validate(raw["flagship"])
         except Exception:
             raw = _call_validated(
                 prompt + "\nIMPORTANT: Every required string field MUST be present and non-empty.",
-                {"profile": state["sanitized"], "target_field": state["target_field"], "platforms": platforms},
+                payload,
                 settings=settings,
                 prefer_strong=True,
             )
-            return {
-                "data_science": DataScienceTab.model_validate(raw["data_science"]),
-                "ai_ml": AiMlTab.model_validate(raw["ai_ml"]),
-                "flagship": FlagshipTab.model_validate(raw["flagship"]),
+            ds_tab = DataScienceTab.model_validate(raw["data_science"])
+            ai_tab = AiMlTab.model_validate(raw["ai_ml"])
+            fl_tab = FlagshipTab.model_validate(raw["flagship"])
+        # Always enforce deterministic Data Science / AI/ML titles & safe defaults
+        ds_tab = ds_tab.model_copy(
+            update={
+                "title": ds_title,
+                "core_field_skills": ds_tab.core_field_skills or core_skills,
+                "platforms": ds_tab.platforms or [PlatformRoleRow(**p) for p in ds_platforms],
             }
+        )
+        ai_tab = ai_tab.model_copy(
+            update={
+                "title": ai_title,
+                "core_field_skills": ai_tab.core_field_skills or core_skills,
+                "platforms": ai_tab.platforms or [PlatformRoleRow(**p) for p in ai_platforms],
+            }
+        )
+        return {"data_science": ds_tab, "ai_ml": ai_tab, "flagship": fl_tab}
 
     def timeline_node(state: _PlannerState) -> dict[str, Any]:
         if on_step:

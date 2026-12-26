@@ -4,7 +4,8 @@ from app.llm.planner_graph import _derive_student_fields, choose_pathway_pair
 
 def test_major_drives_pathway_with_whole_words():
     p = {"goals": {"target_major": "Biomedical Engineering", "primary_goal": "Design affordable tools, build communication aids"}}
-    assert choose_pathway_pair(p)[0] == "Clinical & Public Health Research"
+    assert choose_pathway_pair(p)[0] == "Data Science in Biomedical Engineering"
+    assert choose_pathway_pair(p)[1] == "AI/ML in Biomedical Engineering"
 
 
 def test_physics_is_not_cs_and_own_field_is_kept():

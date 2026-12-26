@@ -234,17 +234,33 @@ def test_closed_item_flagged_and_ranked_last():
 
 
 def test_dynamic_pathways_differ_for_finance_medicine_design_and_cs():
-    fin = pg.choose_pathway_pair({"goals": {"target_major": "Finance"}})
-    med = pg.choose_pathway_pair({"goals": {"target_major": "Medicine"}})
-    des = pg.choose_pathway_pair({"goals": {"target_major": "UX Design"}})
-    cs = pg.choose_pathway_pair({"goals": {"target_major": "Computer Science"}})
+    fin = pg.choose_pathway_details({"goals": {"target_major": "Finance"}})
+    med = pg.choose_pathway_details({"goals": {"target_major": "Medicine"}})
+    law = pg.choose_pathway_details({"goals": {"target_major": "Law"}})
+    des = pg.choose_pathway_details({"goals": {"target_major": "UX Design"}})
+    blank = pg.choose_pathway_details({"goals": {}})
 
-    assert (fin[0], fin[1]) == ("Financial Modelling", "Investment Research")
-    assert (med[0], med[1]) == ("Clinical & Public Health Research", "Biomedical & Health Analytics")
-    assert (des[0], des[1]) == ("Visual & UX Design Portfolio", "Human-Centred & Product Design")
-    assert (cs[0], cs[1]) == ("Advanced Data Science", "Advanced AI/ML")
-    assert len({fin[:2], med[:2], des[:2], cs[:2]}) == 4
-    # Platforms match the field (not always Aptech Learning)
-    assert all(p["platform"] != "Aptech Learning" for p in fin[2])
-    assert all(p["platform"] != "Aptech Learning" for p in med[2])
-    assert all(p["platform"] != "Aptech Learning" for p in des[2])
+    # Always "Data Science" and "AI/ML" tabs, titled by target major (general wording when blank)
+    assert (fin["ds_title"], fin["ai_title"]) == ("Data Science in Finance", "AI/ML in Finance")
+    assert (med["ds_title"], med["ai_title"]) == ("Data Science in Medicine", "AI/ML in Medicine")
+    assert (law["ds_title"], law["ai_title"]) == ("Data Science in Law", "AI/ML in Law")
+    assert (des["ds_title"], des["ai_title"]) == ("Data Science in UX Design", "AI/ML in UX Design")
+    assert (blank["ds_title"], blank["ai_title"]) == ("Data Science Foundations", "AI/ML Foundations")
+
+    # Core field skills and platforms clearly differ across fields
+    assert any("financial modelling" in s.lower() for s in fin["core_field_skills"])
+    assert any("biology" in s.lower() for s in med["core_field_skills"])
+    assert any("legal" in s.lower() or "statutes" in s.lower() for s in law["core_field_skills"])
+    assert any("prototyping" in s.lower() for s in des["core_field_skills"])
+    assert len({
+        tuple(p["platform"] for p in fin["ds_platforms"]),
+        tuple(p["platform"] for p in med["ds_platforms"]),
+        tuple(p["platform"] for p in law["ds_platforms"]),
+        tuple(p["platform"] for p in des["ds_platforms"]),
+    }) == 4
+    assert len({
+        tuple(p["platform"] for p in fin["ai_platforms"]),
+        tuple(p["platform"] for p in med["ai_platforms"]),
+        tuple(p["platform"] for p in law["ai_platforms"]),
+        tuple(p["platform"] for p in des["ai_platforms"]),
+    }) == 4

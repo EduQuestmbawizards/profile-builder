@@ -216,10 +216,18 @@ class CompetitionsTab(BaseModel):
 
 class PathwayProject(BaseModel):
     title: str
+    level: str = ""
     research_question: str
     methods_or_variables: list[str] = Field(default_factory=list)
+    datasets_or_tools: list[str] = Field(default_factory=list)
     demonstrates: str
     steps: list[str] = Field(default_factory=list)
+
+
+class StartingRoadmap(BaseModel):
+    first_30_days: list[str] = Field(default_factory=list)
+    months_3: list[str] = Field(default_factory=list)
+    months_12: list[str] = Field(default_factory=list)
 
 
 class StrengthBridgeRow(BaseModel):
@@ -242,6 +250,9 @@ class ComparisonRow(BaseModel):
 class DataScienceTab(BaseModel):
     title: str
     why_builds_profile: list[str] = Field(default_factory=list)
+    current_and_future_landscape: list[str] = Field(default_factory=list)
+    benefits_for_student: list[str] = Field(default_factory=list)
+    core_field_skills: list[str] = Field(default_factory=list)
     progression_flow: list[str] = Field(default_factory=list)
     future_facing_bullets: list[str] = Field(default_factory=list)
     weak_statement: str
@@ -251,21 +262,29 @@ class DataScienceTab(BaseModel):
     profile_b: list[str] = Field(default_factory=list)
     projects: list[PathwayProject] = Field(default_factory=list)
     platforms: list[PlatformRoleRow] = Field(default_factory=list)
+    starting_roadmap: StartingRoadmap | None = None
     narrative_quote: str
+    closing_message: str = ""
     positioning_flow: list[str] = Field(default_factory=list)
 
 
 class AiMlTab(BaseModel):
     title: str
     why_makes_sense: list[str] = Field(default_factory=list)
+    current_and_future_landscape: list[str] = Field(default_factory=list)
+    benefits_for_student: list[str] = Field(default_factory=list)
+    core_field_skills: list[str] = Field(default_factory=list)
     application_bullets: list[str] = Field(default_factory=list)
     strength_bridge: list[StrengthBridgeRow] = Field(default_factory=list)
     weak_framing: str
     strong_framing: str
     projects: list[PathwayProject] = Field(default_factory=list)
+    platforms: list[PlatformRoleRow] = Field(default_factory=list)
     comparison: list[ComparisonRow] = Field(default_factory=list)
+    starting_roadmap: StartingRoadmap | None = None
     pathway_flow: list[str] = Field(default_factory=list)
     narrative_quote: str
+    closing_message: str = ""
     recommended_positioning: str
 
 

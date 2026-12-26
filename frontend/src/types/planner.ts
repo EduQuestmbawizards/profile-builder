@@ -103,10 +103,18 @@ export interface CompetitionsTab {
   possible_clashes: string[];
 }
 
+export interface StartingRoadmap {
+  first_30_days: string[];
+  months_3: string[];
+  months_12: string[];
+}
+
 export interface PathwayProject {
   title: string;
+  level?: string;
   research_question: string;
   methods_or_variables: string[];
+  datasets_or_tools?: string[];
   demonstrates: string;
   steps?: string[];
 }
@@ -131,6 +139,9 @@ export interface ComparisonRow {
 export interface DataScienceTab {
   title: string;
   why_builds_profile: string[];
+  current_and_future_landscape?: string[];
+  benefits_for_student?: string[];
+  core_field_skills?: string[];
   progression_flow: string[];
   future_facing_bullets: string[];
   weak_statement: string;
@@ -140,21 +151,29 @@ export interface DataScienceTab {
   profile_b: string[];
   projects: PathwayProject[];
   platforms: PlatformRoleRow[];
+  starting_roadmap?: StartingRoadmap | null;
   narrative_quote: string;
+  closing_message?: string;
   positioning_flow: string[];
 }
 
 export interface AiMlTab {
   title: string;
   why_makes_sense: string[];
+  current_and_future_landscape?: string[];
+  benefits_for_student?: string[];
+  core_field_skills?: string[];
   application_bullets: string[];
   strength_bridge: StrengthBridgeRow[];
   weak_framing: string;
   strong_framing: string;
   projects: PathwayProject[];
+  platforms?: PlatformRoleRow[];
   comparison: ComparisonRow[];
+  starting_roadmap?: StartingRoadmap | null;
   pathway_flow: string[];
   narrative_quote: string;
+  closing_message?: string;
   recommended_positioning: string;
 }
 
