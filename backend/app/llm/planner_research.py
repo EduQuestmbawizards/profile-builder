@@ -336,37 +336,72 @@ def research_category_with_budget(
             ) if is_org else []
             missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
 
+            el_out = "unknown"
             if is_non_off or not src:
                 ver_status = "previous_cycle" if is_prev_cycle else "watchlist"
                 src_out = None if is_non_off else src
-                el_out = "unknown"
                 note = "Last cycle reference; check official page." if is_prev_cycle else "Official organizer page not confirmed yet; check eligibility."
             elif not is_org:
                 ver_status = "previous_cycle" if is_prev_cycle else "unverified"
                 src_out = src
-                el_out = "unknown"
                 note = "Domain does not match organizer; check official page."
             elif not missing:
                 ver_status = "auto_checked"
                 src_out = src
-                el_out = "eligible"
-                note = f"Auto-checked on organizer domain ({', '.join(confirmed)}). Pending admin review."
+                note = "Auto-checked, confirm on official page."
             elif confirmed:
                 ver_status = "partially_confirmed"
                 src_out = src
-                el_out = "eligible" if "eligibility" in confirmed else "unknown"
                 note = f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
             else:
                 ver_status = "previous_cycle" if is_prev_cycle else "unverified"
                 src_out = src
-                el_out = "unknown"
                 note = f"Missing: {', '.join(missing)}."
 
             kind_val = "competition" if "comp" in category.lower() or "olymp" in category.lower() or "essay" in category.lower() else (
                 "summer" if "summer" in category.lower() else "enrichment"
             )
+            cat_id = f"p5-{category}-{len(items)}-{abs(hash(name)) % 100000}"
+            if conn is not None:
+                from app.llm.planner_graph import _upsert_catalog_row
+                saved = _upsert_catalog_row(
+                    conn,
+                    {
+                        "kind": kind_val,
+                        "name": name,
+                        "organizer": raw.get("organizer"),
+                        "category": category,
+                        "eligibility": str(raw.get("eligibility") or "Check official page"),
+                        "deadline_at": str(raw["deadline_at"])[:10] if raw.get("deadline_at") else None,
+                        "deadline_text": str(raw.get("deadline_text") or "Check official page"),
+                        "event_timeline": raw.get("event_timeline"),
+                        "programme_dates": raw.get("programme_dates"),
+                        "fees_text": raw.get("fees_text"),
+                        "why_it_matters": str(raw.get("why_it_fits") or ""),
+                        "source_url": src_out,
+                        "eligibility_quote": raw.get("eligibility_quote"),
+                        "deadline_quote": raw.get("deadline_quote"),
+                    },
+                    category.lower()[:40],
+                    opp_year,
+                )
+                if saved and saved.get("id"):
+                    cat_id = str(saved["id"])
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            UPDATE pb_opportunity_catalog
+                            SET verification_status = %s,
+                                verification_note = %s,
+                                confirmed_fields = %s,
+                                updated_at = now()
+                            WHERE id = %s AND verification_status <> 'verified' AND verification_status <> 'rejected'
+                            """,
+                            (ver_status, note, confirmed, saved["id"]),
+                        )
+
             item = PlannerItemView(
-                catalog_id=f"p5-{category}-{len(items)}-{abs(hash(name)) % 100000}",
+                catalog_id=cat_id,
                 kind=kind_val,  # type: ignore[arg-type]
                 name=name,
                 organizer=raw.get("organizer"),
@@ -391,6 +426,8 @@ def research_category_with_budget(
                 verification_status=ver_status,  # type: ignore[arg-type]
                 verification_note=note,
                 confirmed_fields=confirmed,
+                eligibility_quote=str(raw["eligibility_quote"]).strip() if raw.get("eligibility_quote") else None,
+                deadline_quote=str(raw["deadline_quote"]).strip() if raw.get("deadline_quote") else None,
                 checked_at=datetime.now(timezone.utc).date().isoformat(),
             )
             items.append(item)

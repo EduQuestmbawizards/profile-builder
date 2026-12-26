@@ -504,3 +504,118 @@ def test_admin_approval_updates_saved_planner_on_read_without_regenerating(clien
     assert item2["eligibility_status"] == "eligible"
     assert len(r2.json()["content"]["competitions"]["tracker"]) == 1
     assert "Gamma Approval Olympiad" in r2.json()["content"]["competitions"]["tracker"][0]["milestone"]
+
+
+def test_custom_tab_item_saved_to_catalog_reviewed_and_updated_on_read(client, db_url: str, monkeypatch):
+    import json
+    import uuid
+    from datetime import date
+    from tests.jwt_helpers import make_test_jwt
+
+    admin_id = str(uuid.uuid4())
+    stu_id = str(uuid.uuid4())
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO auth.users (id, email) VALUES (%s, 'adm_ct@ex.test'), (%s, 'stu_ct@ex.test')", (admin_id, stu_id))
+            cur.execute(
+                "INSERT INTO pb_users (id, email, name, role, is_active, consent_status) VALUES "
+                "(%s, 'adm_ct@ex.test', 'Admin', 'admin', true, 'verified'), "
+                "(%s, 'stu_ct@ex.test', 'Stu', 'student', true, 'verified')",
+                (admin_id, stu_id),
+            )
+            content = {
+                "student_first_name": "Stu",
+                "student_class": "Class 11",
+                "roadmap_title": "Sports Roadmap",
+                "opportunity_year": 2027,
+                "pathway_formula": "Economics + Sports",
+                "overview": {"strengths": [], "gap_intro": "", "gaps": [], "strategic_opportunity": {"formula": "", "spike_title": "", "takeaway_quote": "", "closing": ""}},
+                "competitions": {"audit_note": "", "groups": {}, "tracker": [], "deadline_clusters": [], "possible_clashes": []},
+                "enrichment": [],
+                "summer": [],
+                "summer_timeline": [],
+                "custom_tabs": [],
+                "data_science": {"title": "DS", "weak_statement": "", "strong_statement": "", "profile_a": "", "narrative_quote": ""},
+                "ai_ml": {"title": "AI", "weak_framing": "", "strong_framing": "", "narrative_quote": "", "recommended_positioning": ""},
+                "flagship": {"recommendation": "", "option_1_title": "", "option_1_body": "", "option_2_title": "", "option_2_body": "", "narrative_quote": ""},
+            }
+            cur.execute(
+                "INSERT INTO pb_planners (student_id, status, content) VALUES (%s, 'pending_approval', %s::jsonb)",
+                (stu_id, json.dumps(content)),
+            )
+
+        monkeypatch.setattr(pr, "is_safe_public_url", lambda _u: True)
+        monkeypatch.setattr(
+            pr,
+            "tavily_search",
+            lambda q, _s: [{"url": "https://youthsportorg.org/2027", "title": "Youth Sport Cup", "content": "Youth Sport Cup 2027 grades 9-12 India"}],
+        )
+        monkeypatch.setattr(
+            pr,
+            "call_gemini_json",
+            lambda **_kw: {
+                "items": [
+                    {
+                        "name": "Youth Sport Cup",
+                        "organizer": "Youth Sport Org",
+                        "eligibility": "High school students grades 9-12 in India",
+                        "deadline_at": "2027-05-10",
+                        "deadline_text": "May 10, 2027",
+                        "source_url": "https://youthsportorg.org/2027",
+                    }
+                ]
+            },
+        )
+        items, _cp = pr.research_category_with_budget(
+            conn=conn,
+            category="Sports Opportunities",
+            topic="basketball",
+            target_field="basketball",
+            student_country="India",
+            student_citizenship="Indian",
+            target_countries=["India"],
+            grade_num=11,
+            grad_year=2028,
+            dob=date(2010, 5, 1),
+            opp_year=2027,
+            budget_cap=3,
+            settings=Settings(dev_api_mode="replay"),
+            min_target=1,
+        )
+        assert len(items) == 1
+        cat_id = items[0].catalog_id
+        # Real UUID persisted to pb_opportunity_catalog (not synthetic 'p5-...' id)
+        assert uuid.UUID(cat_id)
+        assert items[0].eligibility_status == "unknown"
+
+        # Save into custom_tabs on the student's planner
+        content["custom_tabs"] = [
+            {
+                "id": "tab-sports-test",
+                "title": "Sports Opportunities",
+                "topic": "Sports Opportunities",
+                "columns": ["Opportunity", "Category", "Eligibility", "Deadline", "Source"],
+                "items": [items[0].model_dump(mode="json")],
+            }
+        ]
+        with conn.cursor() as cur:
+            cur.execute("UPDATE pb_planners SET content = %s::jsonb WHERE student_id = %s", (json.dumps(content), stu_id))
+
+    hdr_adm = {"Authorization": f"Bearer {make_test_jwt(admin_id, 'adm_ct@ex.test')}"}
+    hdr_stu = {"Authorization": f"Bearer {make_test_jwt(stu_id, 'stu_ct@ex.test')}"}
+
+    # Appears in admin review queue
+    q = client.get("/api/admin/catalog?status=review_queue", headers=hdr_adm)
+    assert q.status_code == 200
+    assert any(str(r["id"]) == cat_id for r in q.json())
+
+    # Admin approves it
+    rev = client.post(f"/api/admin/catalog/{cat_id}/review", headers=hdr_adm, json={"action": "approve"})
+    assert rev.status_code == 200
+
+    # Student reads saved planner -> custom_tabs item updates to verified + eligible on read without regenerating
+    p = client.get(f"/api/students/{stu_id}/planner", headers=hdr_stu)
+    assert p.status_code == 200
+    ct_item = p.json()["content"]["custom_tabs"][0]["items"][0]
+    assert ct_item["verification_status"] == "verified"
+    assert ct_item["eligibility_status"] == "eligible"
