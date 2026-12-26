@@ -188,6 +188,26 @@ export default function StudentPlannerPage() {
     );
   }
 
+  async function handleDownloadHtml() {
+    if (!token || !user) return;
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/students/${user.id}/planner/html`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(`HTML export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "eduquest-elite-planner.html";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "HTML export failed");
+    }
+  }
+
   async function handleDownloadPdf() {
     if (!token || !user) return;
     setError(null);
@@ -195,7 +215,7 @@ export default function StudentPlannerPage() {
       const res = await fetch(`${API_BASE}/api/students/${user.id}/planner/pdf`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error(`PDF export failed (${res.status})`);
+      if (!res.ok) throw new Error(`PDF export failed (${res.status}) — try Download HTML`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -204,7 +224,7 @@ export default function StudentPlannerPage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PDF export failed");
+      setError(err instanceof Error ? err.message : "PDF export failed — try Download HTML");
     }
   }
 
@@ -217,6 +237,9 @@ export default function StudentPlannerPage() {
         <Link href="/student/roadmap" className="hover:text-white px-2">Roadmap</Link>
         <Link href="/student/cds" className="hover:text-white px-2">College Data</Link>
         <Link href="/student/report" className="hover:text-white px-2">A4 Report</Link>
+        <Button size="sm" variant="outline" className="h-7 text-xs bg-white/10 text-white border-white/20 hover:bg-white/20" onClick={handleDownloadHtml}>
+          <Download className="h-3.5 w-3.5" /> Download HTML
+        </Button>
         <Button size="sm" variant="outline" className="h-7 text-xs bg-white/10 text-white border-white/20 hover:bg-white/20" onClick={handleDownloadPdf}>
           <Download className="h-3.5 w-3.5" /> Download 7-Tab PDF
         </Button>

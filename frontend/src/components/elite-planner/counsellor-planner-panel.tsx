@@ -82,6 +82,24 @@ export function CounsellorPlannerPanel({
     }
   }
 
+  async function handleDownloadHtml() {
+    try {
+      const res = await fetch(`${API}/api/students/${studentId}/planner/html`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(`HTML export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "eduquest-elite-planner.html";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "HTML export failed");
+    }
+  }
+
   async function handleDownloadPdf() {
     try {
       const res = await fetch(`${API}/api/students/${studentId}/planner/pdf`, {
@@ -136,6 +154,10 @@ export function CounsellorPlannerPanel({
           )}
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={handleDownloadHtml}>
+            <Download className="h-4 w-4" />
+            Download HTML
+          </Button>
           <Button variant="outline" size="sm" onClick={handleDownloadPdf}>
             <Download className="h-4 w-4" />
             Download 7-Tab PDF
