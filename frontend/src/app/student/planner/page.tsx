@@ -74,13 +74,23 @@ export default function StudentPlannerPage() {
     init();
   }, [router, loadPlanner]);
 
-  async function handleGenerate(tab?: string) {
+  async function handleGenerate(tab?: string, searchMore = false) {
     if (!token || !user) return;
     setGenerating(true);
     setError(null);
-    setLiveStep(tab ? `Retrying ${tab}…` : "Starting planner generation…");
+    setLiveStep(
+      searchMore && tab
+        ? `Searching more ${tab} opportunities…`
+        : tab
+        ? `Retrying ${tab}…`
+        : "Starting planner generation…"
+    );
     try {
-      const url = `${API_BASE}/api/students/${user.id}/planner/generate${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`;
+      const params = new URLSearchParams();
+      if (tab) params.set("tab", tab);
+      if (searchMore) params.set("search_more", "true");
+      const qs = params.toString();
+      const url = `${API_BASE}/api/students/${user.id}/planner/generate${qs ? `?${qs}` : ""}`;
       const res = await fetch(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
@@ -293,7 +303,7 @@ export default function StudentPlannerPage() {
           studentId={user.id}
           customTabs={planner.content.custom_tabs || []}
           onPlannerUpdated={(updated) => setPlanner(updated)}
-          onSearchMoreBuiltin={(tab) => handleGenerate(tab)}
+          onSearchMoreBuiltin={(tab) => handleGenerate(tab, true)}
         />
       )}
     </div>

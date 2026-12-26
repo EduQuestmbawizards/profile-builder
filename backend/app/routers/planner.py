@@ -19,6 +19,8 @@ from app.security import PbUser as AuthenticatedUser, get_current_pb_user as get
 
 logger = logging.getLogger("pb.planner")
 
+from app.llm.planner_dynamic import build_activity_tabs
+
 router = APIRouter(prefix="/api/students/{student_id}/planner", tags=["planner"])
 admin_catalog_router = APIRouter(prefix="/api/admin/catalog", tags=["admin-catalog"])
 
@@ -209,6 +211,7 @@ def export_planner_html(student_id: str, user: AuthenticatedUser = Depends(get_c
 def generate_student_planner(
     student_id: str,
     tab: str | None = Query(default=None),
+    search_more: bool = Query(default=False),
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ):
@@ -231,21 +234,38 @@ def generate_student_planner(
                 prev_planner = cur.fetchone()
                 first_name = str(u_row["name"] or "Student").strip().split()[0]
 
-                yield _sse({"type": "step", "step": "Starting Elite Planner generation"})
-                content = run_planner_pipeline(
-                    conn=conn,
-                    raw_profile=dict(prof),
-                    student_first_name=first_name,
-                    student_email=str(u_row["email"] or ""),
-                    settings=settings,
-                    existing_content=prev_planner["content"] if prev_planner else None,
-                    tab_only=tab,
-                )
-                preserved_pathways = (
-                    prev_planner["pathway_decisions"]
-                    if prev_planner and isinstance(prev_planner.get("pathway_decisions"), dict)
-                    else {"data_science": "Pending Decision", "ai_ml": "Pending Decision", "flagship": "Pending Decision"}
-                )
+                from app.llm.dev_recorder import run_budget_context
+                with run_budget_context(settings):
+                    yield _sse({"type": "step", "step": "Starting Elite Planner generation"})
+                    content = run_planner_pipeline(
+                        conn=conn,
+                        raw_profile=dict(prof),
+                        student_first_name=first_name,
+                        student_email=str(u_row["email"] or ""),
+                        settings=settings,
+                        existing_content=prev_planner["content"] if prev_planner else None,
+                        tab_only=tab,
+                        search_more=search_more,
+                    )
+                    preserved_pathways = (
+                        prev_planner["pathway_decisions"]
+                        if prev_planner and isinstance(prev_planner.get("pathway_decisions"), dict)
+                        else {"data_science": "Pending Decision", "ai_ml": "Pending Decision", "flagship": "Pending Decision"}
+                    )
+                    data = content.model_dump(mode="json")
+                    previous = (prev_planner["content"] or {}).get("custom_tabs") if prev_planner else []
+                    if tab:
+                        data["custom_tabs"] = previous or []
+                    else:
+                        yield _sse({"type": "step", "step": "Researching your activity tabs"})
+                        data["custom_tabs"] = build_activity_tabs(
+                            conn=conn,
+                            profile=dict(prof),
+                            existing=previous or [],
+                            opp_year=content.opportunity_year,
+                            settings=settings,
+                            on_step=lambda msg: logger.info("Activity tab progress: %s", msg),
+                        )
                 with conn.transaction():
                     cur.execute(
                         """
@@ -253,7 +273,7 @@ def generate_student_planner(
                         VALUES (%s, 'pending_approval', %s, %s, now(), 1)
                         RETURNING *
                         """,
-                        (student_id, Jsonb(content.model_dump()), Jsonb(preserved_pathways)),
+                        (student_id, Jsonb(data), Jsonb(preserved_pathways)),
                     )
                     saved = cur.fetchone()
                 live = _hydrate_item_states(apply_live_date_statuses(saved["content"]), student_id)

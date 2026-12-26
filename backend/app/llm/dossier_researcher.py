@@ -193,13 +193,19 @@ def _safe_fetch_text(url: str, timeout_s: float) -> str:
     if not is_safe_public_url(url):
         return ""
     try:
-        res = httpx.get(
-            url,
-            headers={"User-Agent": "ProfileBuilder/1.0"},
-            timeout=timeout_s,
-            follow_redirects=False,
-        )
-        if res.status_code >= 400 or len(res.content) > _MAX_FETCH_BYTES:
+        for _hop in range(4):
+            res = httpx.get(
+                url,
+                headers={"User-Agent": "ProfileBuilder/1.0"},
+                timeout=timeout_s,
+                follow_redirects=False,
+            )
+            if res.status_code not in (301, 302, 303, 307, 308):
+                break
+            url = str(httpx.URL(url).join(res.headers.get("location", "")))
+            if not is_safe_public_url(url):
+                return ""
+        if res.status_code >= 300 or len(res.content) > _MAX_FETCH_BYTES:
             return ""
         txt = re.sub(r"<script[^>]*>.*?</script>", " ", res.text or "", flags=re.DOTALL | re.IGNORECASE)
         txt = re.sub(r"<style[^>]*>.*?</style>", " ", txt, flags=re.DOTALL | re.IGNORECASE)

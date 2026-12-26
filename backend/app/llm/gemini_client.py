@@ -1,4 +1,5 @@
 import json
+import time
 import logging
 from typing import Any
 
@@ -130,7 +131,11 @@ def call_gemini_json(
                 "temperature": 0.3,
             },
         }
-        res = httpx.post(url, headers=headers, json=body, timeout=req_timeout)
+        for wait in (8, 30, None):
+            res = httpx.post(url, headers=headers, json=body, timeout=req_timeout)
+            if wait is None or getattr(res, "status_code", 200) not in (429, 503) or target_model != base_model:
+                break
+            time.sleep(wait)
         if getattr(res, "status_code", 200) >= 400:
             err_msg = ""
             try:

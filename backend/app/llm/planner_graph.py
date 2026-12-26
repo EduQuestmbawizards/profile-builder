@@ -23,6 +23,7 @@ from psycopg.rows import dict_row
 
 from app.config import Settings
 from app.llm.dossier_researcher import _safe_fetch_text
+from app.llm.planner_dynamic import field_tag, has_word, round_queries
 from app.llm.gemini_client import LLMError, call_gemini_json
 from app.llm.researcher import is_safe_public_url, tavily_search
 from app.llm.sanitizer import sanitize_profile_for_llm
@@ -107,8 +108,8 @@ def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[st
         ]
         if str(x).strip()
     )
-    blob = f"{primary} {secondary}".lower()
-    if any(k in blob for k in ("finance", "investment", "banking", "accounting", "actuarial", "economics", "business")):
+    blob = (primary or secondary).lower()
+    if has_word(blob, ("finance", "investment", "banking", "accounting", "actuarial", "economics", "business")):
         return (
             "Financial Modelling",
             "Investment Research",
@@ -118,7 +119,7 @@ def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[st
                 {"platform": "edX", "role": "Macroeconomics & markets coursework"},
             ],
         )
-    if any(k in blob for k in ("medicine", "doctor", "mbbs", "pre-med", "biology", "biomedical", "public health")):
+    if has_word(blob, ("medicine", "doctor", "mbbs", "pre-med", "biology", "biomedical", "public health")):
         return (
             "Clinical & Public Health Research",
             "Biomedical & Health Analytics",
@@ -128,7 +129,7 @@ def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[st
                 {"platform": "PubMed", "role": "Peer-reviewed literature review"},
             ],
         )
-    if any(k in blob for k in ("design", "architecture", "ux", "ui", "graphic", "fashion", "fine art", "visual art")):
+    if has_word(blob, ("design", "architecture", "ux", "ui", "graphic", "fashion", "fine art", "visual art")):
         return (
             "Visual & UX Design Portfolio",
             "Human-Centred & Product Design",
@@ -138,7 +139,7 @@ def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[st
                 {"platform": "Coursera", "role": "Design thinking & portfolio capstone"},
             ],
         )
-    if any(k in blob for k in ("law", "legal", "political", "international relations", "policy", "debate", "mun")):
+    if has_word(blob, ("law", "legal", "political", "international relations", "policy", "debate", "mun")):
         return (
             "Policy Research & Advocacy",
             "Legal Reasoning & Debate",
@@ -148,7 +149,7 @@ def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[st
                 {"platform": "SSRN", "role": "Working papers & policy briefs"},
             ],
         )
-    if any(k in blob for k in ("computer science", "software", "data science", "artificial intelligence", "machine learning", "ai/ml", "coding", "robotics")):
+    if has_word(blob, ("computer science", "software", "data science", "artificial intelligence", "machine learning", "ai/ml", "coding", "robotics")):
         return (
             "Advanced Data Science",
             "Advanced AI/ML",
@@ -184,8 +185,11 @@ def _derive_student_fields(profile: dict[str, Any]) -> set[str]:
     )
     matched: set[str] = set()
     for key, tags in _FIELD_SYNONYMS.items():
-        if key in blob:
+        if has_word(blob, (key,)):
             matched.update(tags)
+    major = goals.get("target_major") if isinstance(goals, dict) else ""
+    if major:
+        matched.add(field_tag(str(major)))
     return matched or {"general", "writing", "communication"}
 
 
@@ -251,6 +255,12 @@ def _row_to_item(row: dict[str, Any], today: date) -> PlannerItemView:
         source_type=row.get("source_type") or "none",
         verification_status=row.get("verification_status") or "unverified",
         verification_note=row.get("verification_note"),
+        confirmed_fields=list(row.get("confirmed_fields") or []),
+        country_or_online=str(row.get("country_or_online") or "Check official page"),
+        age_grade_text=str(row.get("age_grade_text") or "Check official page"),
+        financial_aid=str(row.get("financial_aid") or "Check official page"),
+        team_or_individual=str(row.get("team_or_individual") or "Check official page"),
+        how_to_apply=str(row.get("how_to_apply") or "Check official page"),
         checked_at=row["checked_at"].isoformat() if hasattr(row.get("checked_at"), "isoformat") else (str(row["checked_at"]) if row.get("checked_at") else None),
         live_status=date_st["live_status"],
         is_closed=bool(date_st["is_closed"]),
@@ -677,7 +687,28 @@ def _evaluate_official_confirmation(
     return confirmed
 
 
-def _extract_catalog_candidates(
+def _extract_catalog_candidates(*, kind: str, target_field: str, settings: Settings, country: str = "",
+                                year: int = 2027, max_official_lookups: int = 8, **kw: Any) -> list[dict[str, Any]]:
+    """Run a second, wider search round when the first one is thin."""
+    found: dict[str, dict[str, Any]] = {}
+    for rnd in (1, 2):
+        try:
+            batch = _extract_once(
+                kind=kind, target_field=target_field, settings=settings,
+                queries_override=round_queries(kind, target_field, country, year) if rnd == 2 else None,
+                max_official_lookups=min(max_official_lookups, 8), **kw)
+        except Exception:
+            if found:
+                break
+            raise
+        for it in batch:
+            found.setdefault(it["name"].lower(), it)
+        if len(found) >= 12:
+            break
+    return list(found.values())
+
+
+def _extract_once(
     *,
     kind: str,
     target_field: str,
@@ -685,6 +716,7 @@ def _extract_catalog_candidates(
     max_queries: int | None = None,
     max_pages: int = 8,
     max_official_lookups: int = 8,
+    queries_override: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Two-stage discovery:
     Stage A: Discover candidate NAMES from search snippets & pages (listicles/blogs allowed ONLY for names).
@@ -713,6 +745,7 @@ def _extract_catalog_candidates(
             f"online {target_field} summer program high school international students",
         ]
 
+    queries = queries_override or queries
     hits: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     q_list = queries if max_queries is None else queries[:max_queries]
@@ -761,26 +794,38 @@ def _extract_catalog_candidates(
         '"event_timeline": str|null, "programme_dates": str|null, "fees_text": str|null, '
         '"why_it_matters": str, "profile_value": 1-5, "source_url": str|null}]}.'
     )
-    try:
-        raw = call_gemini_json(
-            system_prompt=extract_prompt,
-            user_payload={"kind": kind, "target_field": target_field, "scraped_pages": discovery_pages},
-            settings=settings,
-            prefer_strong=False,
-        )
-    except Exception as exc:
-        logger.warning("Primary extraction failed for %s (%s); retrying with strong model", kind, exc)
-        raw = call_gemini_json(
-            system_prompt=extract_prompt,
-            user_payload={"kind": kind, "target_field": target_field, "scraped_pages": discovery_pages},
-            settings=settings,
-            prefer_strong=True,
-        )
+    items: list[Any] = []
+    errors: list[Exception] = []
+    for i in range(0, len(discovery_pages), 3):
+        batch_pages = discovery_pages[i:i + 3]
+        try:
+            raw = call_gemini_json(
+                system_prompt=extract_prompt,
+                user_payload={"kind": kind, "target_field": target_field, "scraped_pages": batch_pages},
+                settings=settings,
+                prefer_strong=False,
+            )
+            items.extend(raw.get("items") or [])
+        except Exception as exc:
+            logger.warning("Extraction batch failed (%s): %s; retrying batch with strong model", kind, exc)
+            try:
+                raw = call_gemini_json(
+                    system_prompt=extract_prompt,
+                    user_payload={"kind": kind, "target_field": target_field, "scraped_pages": batch_pages},
+                    settings=settings,
+                    prefer_strong=True,
+                )
+                items.extend(raw.get("items") or [])
+            except Exception as exc2:
+                errors.append(exc2)
+                logger.warning("Strong-model extraction batch failed (%s): %s", kind, exc2)
+    if errors and not items:
+        raise errors[0]
 
     out: list[dict[str, Any]] = []
     official_lookups_done = 0
     seen_names: set[str] = set()
-    for it in (raw.get("items") or []):
+    for it in items:
         if not isinstance(it, dict):
             continue
         name = str(it.get("name") or "").strip()
@@ -1021,6 +1066,7 @@ def run_planner_pipeline(
     on_step: Callable[[str], None] | None = None,
     existing_content: dict[str, Any] | None = None,
     tab_only: str | None = None,
+    search_more: bool = False,
 ) -> PlannerContent:
     """Execute the 9-node LangGraph planner flow (supports single-tab retry via tab_only)."""
     ref_today = today or date.today()
@@ -1095,7 +1141,7 @@ def run_planner_pipeline(
         if on_step:
             on_step("Matching shared opportunity catalog")
         allowed_fields = _derive_student_fields(state["raw_profile"])
-        student_country = str(raw_profile.get("country") or raw_profile.get("location") or "")
+        student_country = str(raw_profile.get("country") or raw_profile.get("location") or raw_profile.get("citizenship") or "")
         student_citizenship = str(raw_profile.get("citizenship") or "")
         comps: list[PlannerItemView] = []
         enrich: list[PlannerItemView] = []
@@ -1150,10 +1196,38 @@ def run_planner_pipeline(
         enrich = list(state.get("matched_enrichment", []))
         summers = list(state.get("matched_summer", []))
 
+        # When search_more=True, keep ALL existing rows from the saved planner before searching again
+        if search_more and isinstance(existing_content, dict):
+            existing_by_name = {
+                "competition": {x.name.lower() for x in comps},
+                "enrichment": {x.name.lower() for x in enrich},
+                "summer": {x.name.lower() for x in summers},
+            }
+            prev_groups = (existing_content.get("competitions") or {}).get("groups") or {}
+            for grp_items in prev_groups.values():
+                if isinstance(grp_items, list):
+                    for raw_it in grp_items:
+                        if isinstance(raw_it, dict) and str(raw_it.get("name") or "").lower() not in existing_by_name["competition"]:
+                            try:
+                                it_obj = PlannerItemView.model_validate(raw_it)
+                                comps.append(it_obj)
+                                existing_by_name["competition"].add(it_obj.name.lower())
+                            except Exception:
+                                pass
+            for key, dest in (("enrichment", enrich), ("summer", summers)):
+                for raw_it in (existing_content.get(key) or []):
+                    if isinstance(raw_it, dict) and str(raw_it.get("name") or "").lower() not in existing_by_name[key]:
+                        try:
+                            it_obj = PlannerItemView.model_validate(raw_it)
+                            dest.append(it_obj)
+                            existing_by_name[key].add(it_obj.name.lower())
+                        except Exception:
+                            pass
+
         field_low = state["target_field"].lower()
         is_finance_field = any(k in field_low for k in ("finance", "business", "econom", "account", "invest"))
-        primary_tag = "biology" if ("med" in field_low or "bio" in field_low) else field_low.split()[0]
-        student_country = str(raw_profile.get("country") or raw_profile.get("location") or "")
+        primary_tag = field_tag(field_low)
+        student_country = str(raw_profile.get("country") or raw_profile.get("location") or raw_profile.get("citizenship") or "")
         student_citizenship = str(raw_profile.get("citizenship") or "")
 
         max_per_kind = max(12, min(int(getattr(settings, "research_max_pages_per_run", 60)) // 2, 25))
@@ -1167,14 +1241,26 @@ def run_planner_pipeline(
         seen_names_all = {x.name.lower() for arr in bucket_by_kind.values() for x in arr}
         checkpoints: dict[str, Any] = {}
 
+        tab_kind_map = {"competitions": "competition", "enrichment": "enrichment", "summer": "summer"}
+        requested_kind = tab_kind_map.get(tab_only or "") if search_more else None
         for kind in ("competition", "enrichment", "summer"):
             bucket = bucket_by_kind[kind]
+            if requested_kind and kind != requested_kind:
+                checkpoints[kind] = (existing_content or {}).get("research_checkpoints", {}).get(kind) or {
+                    "category": kind,
+                    "status": "done" if len(bucket) >= 8 else "partial",
+                    "tier_reached": 1,
+                    "queries_tried": [],
+                    "items_count": len(bucket),
+                    "paused_reason": None,
+                }
+                continue
             cp_status = "done" if len(bucket) >= 8 else "partial"
             cp_reason: str | None = None
             excluded_count = 0
             wrong_field_count = 0
             queries_tried: list[str] = []
-            if len(bucket) >= _TARGETS[kind]:
+            if not (search_more and (not requested_kind or kind == requested_kind)) and len(bucket) >= _TARGETS[kind]:
                 checkpoints[kind] = {
                     "category": kind,
                     "status": "done",
@@ -1191,6 +1277,8 @@ def run_planner_pipeline(
                     kind=kind,
                     target_field=state["target_field"],
                     settings=settings,
+                    country=student_country,
+                    year=state["opportunity_year"],
                     max_queries=None,
                     max_pages=min(pages_budget, max_per_kind),
                     max_official_lookups=max_per_kind,
