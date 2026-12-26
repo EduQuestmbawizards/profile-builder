@@ -74,6 +74,8 @@ export interface PlannerItemView {
   source_type: SourceType;
   verification_status: VerificationStatus;
   verification_note?: string | null;
+  confirmed_fields?: string[];
+  eligibility_status?: "eligible" | "excluded" | "unknown";
   checked_at?: string | null;
   live_status: string;
   is_closed: boolean;

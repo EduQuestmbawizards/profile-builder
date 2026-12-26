@@ -371,14 +371,28 @@ export function ElitePlanner({
                   </tr>
                 </thead>
                 <tbody>
-                  {c.enrichment.map((item, i) => (
+                  {c.enrichment
+                    .filter((item) => item.verification_status !== "watchlist")
+                    .map((item, i) => (
                     <tr key={item.catalog_id} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
                       <td className="p-3 border-b border-[#e2e8f0] font-semibold">{item.name}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">{item.category}</td>
-                      <td className="p-3 border-b border-[#e2e8f0]">{item.eligibility}</td>
+                      <td className="p-3 border-b border-[#e2e8f0]">
+                        {item.eligibility}
+                        {item.eligibility_status === "unknown" && (
+                          <span className="ml-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Unknown
+                          </span>
+                        )}
+                      </td>
                       <td className="p-3 border-b border-[#e2e8f0]">{item.deadline_text}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">
                         <div>{item.why_it_matters}</div>
+                        {item.confirmed_fields && item.confirmed_fields.length > 0 && (
+                          <div className="mt-1 text-[11px] text-[#0f766e]">
+                            Confirmed: {item.confirmed_fields.join(", ")}
+                          </div>
+                        )}
                         <SourceLinkBadge url={item.source_url} />
                       </td>
                       <td className="p-3 border-b border-[#e2e8f0]">
@@ -392,6 +406,23 @@ export function ElitePlanner({
                 </tbody>
               </table>
             </div>
+            {c.enrichment.some((item) => item.verification_status === "watchlist") && (
+              <div className="mt-4 rounded-[12px] border border-amber-200 bg-amber-50/70 p-4">
+                <h3 className="font-heading text-sm font-bold text-amber-900 mb-2">
+                  Verification Pending — Watchlist (Official Page Not Confirmed)
+                </h3>
+                <ul className="space-y-1 text-[13px] text-amber-950 list-disc pl-5">
+                  {c.enrichment
+                    .filter((item) => item.verification_status === "watchlist")
+                    .map((item) => (
+                      <li key={item.catalog_id}>
+                        <span className="font-semibold">{item.name}</span>
+                        {item.verification_note ? ` — ${item.verification_note}` : ""}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
           </Panel>
         </section>
 
@@ -414,7 +445,9 @@ export function ElitePlanner({
                   </tr>
                 </thead>
                 <tbody>
-                  {c.summer.map((item, i) => (
+                  {c.summer
+                    .filter((item) => item.verification_status !== "watchlist")
+                    .map((item, i) => (
                     <tr key={item.catalog_id} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
                       <td className="p-3 border-b border-[#e2e8f0]">
                         <div className="font-semibold text-[#0f172a]">{i + 1}. {item.name}</div>
@@ -423,7 +456,14 @@ export function ElitePlanner({
                       </td>
                       <td className="p-3 border-b border-[#e2e8f0]">{item.fit_note || item.why_it_matters}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">{item.programme_dates}</td>
-                      <td className="p-3 border-b border-[#e2e8f0]">{item.eligibility}</td>
+                      <td className="p-3 border-b border-[#e2e8f0]">
+                        {item.eligibility}
+                        {item.eligibility_status === "unknown" && (
+                          <span className="ml-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Unknown
+                          </span>
+                        )}
+                      </td>
                       <td className="p-3 border-b border-[#e2e8f0]">{item.opens_at || "Not verified"}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">
                         {item.deadline_text}
@@ -434,6 +474,11 @@ export function ElitePlanner({
                       <td className="p-3 border-b border-[#e2e8f0]">{item.fees_text}</td>
                       <td className="p-3 border-b border-[#e2e8f0]">
                         <div className="text-xs capitalize">{item.verification_status.replace("_", " ")}</div>
+                        {item.confirmed_fields && item.confirmed_fields.length > 0 && (
+                          <div className="mt-0.5 text-[11px] text-[#0f766e]">
+                            Confirmed: {item.confirmed_fields.join(", ")}
+                          </div>
+                        )}
                         <SourceLinkBadge url={item.source_url} />
                       </td>
                       <td className="p-3 border-b border-[#e2e8f0]">
@@ -447,6 +492,23 @@ export function ElitePlanner({
                 </tbody>
               </table>
             </div>
+            {c.summer.some((item) => item.verification_status === "watchlist") && (
+              <div className="mb-6 rounded-[12px] border border-amber-200 bg-amber-50/70 p-4">
+                <h3 className="font-heading text-sm font-bold text-amber-900 mb-2">
+                  Verification Pending — Watchlist (Official Page Not Confirmed)
+                </h3>
+                <ul className="space-y-1 text-[13px] text-amber-950 list-disc pl-5">
+                  {c.summer
+                    .filter((item) => item.verification_status === "watchlist")
+                    .map((item) => (
+                      <li key={item.catalog_id}>
+                        <span className="font-semibold">{item.name}</span>
+                        {item.verification_note ? ` — ${item.verification_note}` : ""}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
 
             {c.summer_timeline.length > 0 && (
               <div className="mb-6 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
