@@ -1127,6 +1127,7 @@ export function ElitePlanner({
                         <th className="p-3 font-bold">Eligibility</th>
                         <th className="p-3 font-bold">Deadline</th>
                         <th className="p-3 font-bold">Source</th>
+                        <th className="p-3 font-bold">Family decision</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1166,6 +1167,12 @@ export function ElitePlanner({
                             {item.verification_note && (
                               <div className="mt-1 text-[11px] text-slate-500">{item.verification_note}</div>
                             )}
+                          </td>
+                          <td className="p-3 border-b border-[#e2e8f0]">
+                            <DecisionSelect
+                              value={getDecision(item)}
+                              onChange={(v) => handleDecision(item.catalog_id, v)}
+                            />
                           </td>
                         </tr>
                       ))}
