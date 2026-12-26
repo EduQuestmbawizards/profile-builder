@@ -626,6 +626,7 @@ def _extract_catalog_candidates(
         queries = [
             f"high school {target_field} summer program 2027 university official deadline",
             f"pre-college {target_field} summer research program 2027 international",
+            f"best {target_field} summer school camp internship high school students 2027",
         ]
 
     hits: list[dict[str, Any]] = []
@@ -1059,8 +1060,8 @@ def run_planner_pipeline(
         student_country = str(raw_profile.get("country") or raw_profile.get("location") or "")
         student_citizenship = str(raw_profile.get("citizenship") or "")
 
-        max_per_kind = max(6, min(int(getattr(settings, "max_research_per_section", 6)) * 2, 16))
-        pages_budget = max(6, int(getattr(settings, "research_max_pages_per_run", 25)) // 3)
+        max_per_kind = max(12, min(int(getattr(settings, "research_max_pages_per_run", 60)) // 2, 25))
+        pages_budget = max(10, int(getattr(settings, "research_max_pages_per_run", 60)) // 3)
 
         bucket_by_kind = {
             "competition": comps,

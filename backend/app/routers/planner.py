@@ -305,6 +305,41 @@ def update_planner_item_state(
         return cur.fetchone()
 
 
+class PlannerContentPatch(BaseModel):
+    content: dict[str, Any]
+
+
+@router.patch("/content")
+def update_planner_content(
+    student_id: str,
+    body: PlannerContentPatch,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Save manual edits made to the student's Elite Planner content."""
+    _assert_student_access(user, student_id)
+    with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            UPDATE pb_planners
+            SET content = %s::jsonb,
+                updated_at = now()
+            WHERE id = (SELECT id FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1)
+            RETURNING *
+            """,
+            (json.dumps(body.content, default=str), student_id),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="No planner found")
+    return {
+        **row,
+        "id": str(row["id"]),
+        "student_id": str(row["student_id"]),
+        "content": apply_live_date_statuses(row["content"] or {}),
+        "review_summary": _compute_review_summary(row["content"] or {}),
+    }
+
+
 @router.patch("/pathways")
 def update_pathway_decisions(
     student_id: str,
