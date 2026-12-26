@@ -141,11 +141,29 @@ def build_activity_tabs(
                 budget_cap=budget_per_tab,
                 settings=settings,
             )
-            # Drop off-topic items (e.g. economics contests sneaking into Sports Opportunities)
-            filtered_items = [
-                i for i in items
-                if is_on_topic_for_activity(topic, i.name, i.category, i.why_it_matters)
-            ]
+            # Drop off-topic items, non-opportunity pages, and school-specific scholarships/programmes
+            from app.llm.planner_graph import (
+                _has_gender_restriction,
+                _is_non_opportunity_page,
+                _is_school_specific_opportunity,
+            )
+            student_gender = str(profile.get("gender") or goals.get("gender") or "").strip()
+            filtered_items = []
+            for i in items:
+                if not is_on_topic_for_activity(topic, i.name, i.category, i.why_it_matters):
+                    continue
+                if _is_non_opportunity_page(i.name, i.source_url):
+                    continue
+                if _is_school_specific_opportunity(i.name, f"{i.eligibility} {i.why_it_matters}"):
+                    continue
+                if topic not in _FIELD_COMBINABLE_TOPICS:
+                    loc_blob = f"{i.country_or_online} {i.location or ''} {i.eligibility} {i.name}".lower()
+                    is_allowed_geo = any(g in loc_blob for g in ("india", "online", "virtual", "international", "global", "worldwide"))
+                    if not is_allowed_geo and i.eligibility_status == "eligible":
+                        i = i.model_copy(update={"eligibility_status": "unknown"})
+                if _has_gender_restriction(i.name, i.eligibility) and not student_gender:
+                    i = i.model_copy(update={"eligibility_status": "unknown"})
+                filtered_items.append(i)
             serialized_items = [i.model_dump(mode="json") for i in filtered_items]
             cp_dict = cp.model_dump(mode="json")
             cp_dict["items_count"] = len(filtered_items)

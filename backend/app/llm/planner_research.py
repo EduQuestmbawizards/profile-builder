@@ -487,3 +487,24 @@ def reverify_catalog_rows(conn, settings: Settings, limit: int = 15, opp_year: i
             )
         updated += 1
     return {"checked": checked, "updated": updated, "errors": errors}
+
+
+def reset_and_reevaluate_auto_checked(conn, settings: Settings, limit: int = 50, opp_year: int = 2027) -> dict[str, Any]:
+    """Reset confirmed_fields on 'auto_checked' rows and re-evaluate them strictly.
+    NEVER modifies admin-approved 'verified' or 'rejected' rows.
+    """
+    if conn is None:
+        return {"reset_count": 0, "checked": 0, "updated": 0, "errors": []}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE pb_opportunity_catalog
+            SET confirmed_fields = '{}',
+                verification_status = 'unverified',
+                updated_at = now()
+            WHERE verification_status = 'auto_checked'
+            """
+        )
+        reset_count = cur.rowcount or 0
+    res = reverify_catalog_rows(conn, settings, limit=limit, opp_year=opp_year)
+    return {"reset_count": reset_count, **res}

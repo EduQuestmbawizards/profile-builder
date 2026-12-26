@@ -596,6 +596,7 @@ def _evaluate_eligibility(
     grad_year: int | None = None,
     country: str = "",
     citizenship: str = "",
+    gender: str = "",
     today: date | None = None,
 ) -> tuple[str, str]:
     """Return ('eligible' | 'excluded' | 'unknown', reason).
@@ -641,10 +642,106 @@ def _evaluate_eligibility(
                 if pat.split()[0] not in ctry and pat.split()[0] not in cit:
                     return "excluded", f"Restricted to local residents ({pat})"
 
+    # Gender-specific rule: if student gender is unknown, mark 'unknown' ("Check eligibility")
+    if _has_gender_restriction(programme_name, blob) and not (gender or "").strip():
+        return "unknown", "Gender-specific eligibility — check eligibility"
+
     el_clean = (eligibility_text or "").strip().lower()
     if not el_clean or el_clean.startswith("not verified") or el_clean.startswith("not found") or el_clean == "unknown":
         return "unknown", "Eligibility unknown — verify on official page"
     return "eligible", eligibility_text or ""
+
+
+_NAV_JUNK_MARKERS = (
+    "portal login",
+    "cookie policy",
+    "privacy policy",
+    "optional extras",
+    "arrivals and departures",
+    "terms of service",
+    "all rights reserved",
+    "skip to content",
+)
+
+_NON_OPPORTUNITY_PATTERNS = (
+    "iq test",
+    "getting-your-iq-tested",
+    "faqs",
+    "-faq",
+    "/faq/",
+    "how to take an iq",
+    "wikipedia",
+)
+
+_SCHOOL_SPECIFIC_PATTERNS = (
+    "endowed scholarship",
+    "memorial scholarship",
+    "'96 scholarship",
+    "alumni scholarship",
+    "for our current students",
+    "enrolled at our school",
+)
+
+_GENDER_SPECIFIC_PATTERNS = (
+    "boys'",
+    "boys ",
+    "girls'",
+    "girls ",
+    "men's",
+    "women's",
+    "female only",
+    "male only",
+    "young women only",
+    "young men only",
+)
+
+
+def _norm_ws(text: str) -> str:
+    import re
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
+def _is_non_opportunity_page(name: str, url: str | None = None, text: str = "") -> bool:
+    """Exclude generic IQ tests, FAQ pages, and non-opportunity reference pages."""
+    import re
+    blob = f"{name} {url or ''}".lower()
+    if any(p in blob for p in _NON_OPPORTUNITY_PATTERNS):
+        return True
+    if "frequently asked questions" in blob or re.search(r"\bfaq\b", blob):
+        return True
+    return False
+
+
+def _is_school_specific_opportunity(name: str, text: str = "") -> bool:
+    blob = f"{name} {text}".lower()
+    return any(p in blob for p in _SCHOOL_SPECIFIC_PATTERNS)
+
+
+def _has_gender_restriction(name: str, text: str = "") -> bool:
+    import re
+    blob = f"{name} {text}".lower()
+    # Ignore neutral inclusive phrasing
+    if any(n in blob for n in ("boys and girls", "girls and boys", "men and women", "women and men", "male and female", "female and male")):
+        return False
+    if any(p in blob for p in _GENDER_SPECIFIC_PATTERNS):
+        return True
+    return bool(
+        re.search(
+            r"\b(female|male|young\s+women|young\s+men)\s+(high\s+school|students?|players?|athletes?|applicants?|only)\b"
+            r"|\bfor\s+(girls|boys|women|men)\b",
+            blob,
+        )
+    )
+
+
+def _is_nav_like_quote(quote: str) -> bool:
+    low = (quote or "").lower()
+    if any(m in low for m in _NAV_JUNK_MARKERS):
+        return True
+    # Too many pipe separators or nav bullets usually indicates a header/menu strip
+    if quote.count("|") >= 3 or quote.count("→") >= 2:
+        return True
+    return False
 
 
 def _evaluate_official_confirmation(
@@ -655,36 +752,61 @@ def _evaluate_official_confirmation(
     deadline_at: str | None,
     deadline_text: str | None,
     official_text: str | None,
+    eligibility_quote: str | None = None,
+    deadline_quote: str | None = None,
 ) -> list[str]:
-    """Return confirmed_fields supported by fetched official page text."""
-    txt = (official_text or "").lower()
-    if not txt:
+    """Strict quote-verified confirmation:
+    - 'eligibility' requires an exact non-nav quote from the fetched page stating WHO can apply (age/grade/country).
+    - 'deadline' requires an exact non-nav quote from the fetched page containing a FULL date matching deadline_at and current cycle.
+    - No valid quote => NOT confirmed.
+    """
+    import re
+    txt_raw = official_text or ""
+    txt_norm = _norm_ws(txt_raw)
+    if not txt_norm:
         return []
     confirmed: list[str] = []
 
-    import re
     stop = {"the", "of", "for", "and", "in", "to", "a", "an", "on", "at", "high", "school", "students", "student", "program", "programme", "international"}
     tokens = [t for t in re.findall(r"[a-z0-9]+", name.lower()) if len(t) >= 3 and t not in stop]
-    if name.lower().strip() in txt or (tokens and sum(1 for t in tokens if t in txt) >= max(1, (len(tokens) + 1) // 2)):
+    if _norm_ws(name) in txt_norm or (tokens and sum(1 for t in tokens if t in txt_norm) >= max(1, (len(tokens) + 1) // 2)):
         confirmed.append("name")
 
     cycle_markers = (str(opp_year), f"{opp_year - 1}-{str(opp_year)[-2:]}", f"{opp_year - 1}-{opp_year}")
-    if any(m in txt for m in cycle_markers):
+    if any(m in txt_norm for m in cycle_markers):
         confirmed.append("cycle")
 
-    el_low = (eligibility or "").lower()
-    if el_low and not el_low.startswith(("not verified", "not found", "unknown")):
-        if any(cue in txt for cue in ("grade", "high school", "eligible", "eligibility", "age ", "ages ", "international", "class of", "citizen")):
+    # Strict eligibility quote verification
+    eq = (eligibility_quote or "").strip()
+    eq_norm = _norm_ws(eq)
+    if eq_norm and len(eq_norm) >= 12 and not _is_nav_like_quote(eq) and eq_norm in txt_norm:
+        states_who = bool(
+            re.search(
+                r"\b(ages?\s*\d{1,2}|grades?\s*\d{1,2}|class\s+of\s+20\d{2}|year\s+\d{1,2}|high\s+school\s+students|secondary\s+school|citizens?\s+of|international\s+students|open\s+to\s+.{0,30}(students|youth|applicants))\b",
+                eq_norm,
+            )
+        )
+        # Reject non-admission phrases like "eligible to answer judges' questions"
+        is_non_admission = bool(re.search(r"eligible\s+to\s+(answer|receive|win\s+a\s+prize|claim)", eq_norm))
+        if states_who and not is_non_admission:
             confirmed.append("eligibility")
 
-    dl_low = (deadline_text or "").lower()
-    dl_has_content = bool(deadline_at) or (bool(dl_low) and not dl_low.startswith(("not verified", "not found", "unknown")))
-    if dl_has_content:
-        month_or_date = re.search(
-            r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december|deadline|due|apply by|rolling)\b",
-            txt,
+    # Strict deadline quote verification (must contain FULL date matching deadline_at & current cycle)
+    dq = (deadline_quote or "").strip()
+    dq_norm = _norm_ws(dq)
+    if dq_norm and len(dq_norm) >= 8 and not _is_nav_like_quote(dq) and dq_norm in txt_norm:
+        has_full_iso = bool(re.search(rf"\b({opp_year}|{opp_year - 1})-\d{{2}}-\d{{2}}\b", dq_norm))
+        month_re = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+        has_full_text_date = bool(
+            re.search(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+{month_re},?\s+({opp_year}|{opp_year - 1})\b", dq_norm)
+            or re.search(rf"\b{month_re}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+({opp_year}|{opp_year - 1})\b", dq_norm)
         )
-        if (deadline_at and deadline_at[:10] in txt) or (month_or_date is not None and any(w in txt for w in re.findall(r"[a-z]{3,}", dl_low)[:2])):
+        matches_deadline_at = True
+        if deadline_at and len(str(deadline_at)) >= 10:
+            yr = str(deadline_at)[:4]
+            day = str(int(str(deadline_at)[8:10])) if str(deadline_at)[8:10].isdigit() else ""
+            matches_deadline_at = (str(deadline_at)[:10] in dq_norm) or (yr in dq_norm and bool(day) and bool(re.search(rf"\b0?{day}\b", dq_norm)))
+        if (has_full_iso or has_full_text_date) and matches_deadline_at:
             confirmed.append("deadline")
 
     return confirmed
@@ -814,9 +936,12 @@ def _extract_once(
         "Pages marked 'listicle_name_discovery_only' may ONLY be used to discover opportunity names — "
         "do NOT copy a listicle/blog URL as official_url. "
         'Return JSON {"items": [{"name": str, "organizer": str|null, "category": str, "provider_type": "university_led"|"independent"|"online"|null, '
-        '"location": str|null, "eligibility": str, "deadline_at": "YYYY-MM-DD"|null, "deadline_text": str, '
-        '"event_timeline": str|null, "programme_dates": str|null, "fees_text": str|null, '
-        '"why_it_matters": str, "profile_value": 1-5, "source_url": str|null}]}.'
+        '"location": str|null, "eligibility": str, "eligibility_quote": str|null, "deadline_at": "YYYY-MM-DD"|null, '
+        '"deadline_text": str, "deadline_quote": str|null, "event_timeline": str|null, "programme_dates": str|null, '
+        '"fees_text": str|null, "why_it_matters": str, "profile_value": 1-5, "source_url": str|null}]}. '
+        "For eligibility_quote, copy a verbatim sentence from the page stating WHO can apply (age, grade, or country); "
+        "for deadline_quote, copy a verbatim sentence containing the FULL deadline date (day, month, and year). "
+        "Never copy navigation menus or headers; return null if no exact quote appears."
     )
     items: list[Any] = []
     errors: list[Exception] = []
@@ -1339,6 +1464,9 @@ def run_planner_pipeline(
                 nm_low = str(cand.get("name") or "").strip().lower()
                 if not nm_low or nm_low in seen_names_all:
                     continue
+                if _is_non_opportunity_page(str(cand.get("name") or ""), cand.get("source_url")):
+                    excluded_count += 1
+                    continue
                 if not is_finance_field and any(fk in f"{nm_low} {str(cand.get('category') or '').lower()}" for fk in _FINANCE_KEYWORDS):
                     wrong_field_count += 1
                     continue
@@ -1385,6 +1513,8 @@ def run_planner_pipeline(
                     deadline_at=str(cand["deadline_at"])[:10] if cand.get("deadline_at") else None,
                     deadline_text=cand.get("deadline_text"),
                     official_text=official_text,
+                    eligibility_quote=cand.get("eligibility_quote"),
+                    deadline_quote=cand.get("deadline_quote"),
                 ) if (src_clean and is_org_domain) else []
                 missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
                 if not src_clean:

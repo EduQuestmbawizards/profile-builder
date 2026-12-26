@@ -310,8 +310,8 @@ def test_reverify_catalog_rows_and_tavily_metering(db_url: str, monkeypatch):
         with conn.cursor() as cur:
             cur.execute("SELECT confirmed_fields, verification_status, checked_at FROM pb_opportunity_catalog WHERE id = %s", (row_id,))
             cf, vs, ca = cur.fetchone()
-        assert {"name", "cycle", "eligibility", "deadline"}.issubset(set(cf))
-        assert vs == "auto_checked"
+        assert set(cf) == {"name", "cycle"}
+        assert vs == "partially_confirmed"
         assert ca is not None
 
         # Main pipeline Tavily metering (discovery + official lookup)

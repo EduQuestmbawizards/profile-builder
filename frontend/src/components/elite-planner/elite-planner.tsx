@@ -688,7 +688,7 @@ export function ElitePlanner({
         {/* TAB 5: Advanced Data Science */}
         <section className={activeTab === "data" ? "block" : "hidden print:block"}>
           <Panel
-            title="Advanced Data Science"
+            title={c.data_science.title || "Pathway 1"}
             status={planner.status}
             headerAction={
               <DecisionSelect
@@ -705,7 +705,7 @@ export function ElitePlanner({
             <FlowChain steps={c.data_science.progression_flow} />
 
             <h4 className="font-heading text-base font-bold text-[#0D7377] mt-5 mb-2">
-              Why Advanced Data Science Is Future-Facing
+              Why {c.data_science.title || "This Pathway"} Is Future-Facing
             </h4>
             <ul className="list-disc pl-6 space-y-1 text-sm mb-4">
               {c.data_science.future_facing_bullets.map((b, i) => (
@@ -798,7 +798,7 @@ export function ElitePlanner({
         {/* TAB 6: Advanced AI/ML */}
         <section className={activeTab === "ai" ? "block" : "hidden print:block"}>
           <Panel
-            title="Advanced AI/ML"
+            title={c.ai_ml.title || "Pathway 2"}
             status={planner.status}
             headerAction={
               <DecisionSelect
