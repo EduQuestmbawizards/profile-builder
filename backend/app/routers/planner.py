@@ -552,6 +552,20 @@ def admin_get_tavily_usage(user: AuthenticatedUser = Depends(get_current_user)):
         return get_monthly_tavily_usage(conn)
 
 
+@admin_catalog_router.post("/reverify")
+def admin_reverify_catalog(
+    limit: int = Query(default=15, ge=1, le=50),
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+):
+    """Re-verify unverified catalog rows by fetching their official URLs (0 Tavily credits)."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    from app.llm.planner_research import reverify_catalog_rows
+    with get_pool().connection() as conn:
+        return reverify_catalog_rows(conn, settings, limit=limit)
+
+
 @router.patch("/pathways")
 def update_pathway_decisions(
     student_id: str,

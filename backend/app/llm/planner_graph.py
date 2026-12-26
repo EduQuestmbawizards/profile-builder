@@ -382,6 +382,9 @@ _THIRD_PARTY_HOSTS = (
     "snow.day",
     "ladderinternships.com",
     "medicalaid.org",
+    "orieladmissions.com",
+    "extracurricularhub.com",
+    "ecfinder.org",
 )
 # Application portals that organizers themselves link to from official pages
 _APPLICATION_PORTAL_HOSTS = ("smapply.us",)
@@ -691,6 +694,7 @@ def _extract_catalog_candidates(*, kind: str, target_field: str, settings: Setti
                                 year: int = 2027, max_official_lookups: int = 8,
                                 max_tavily_calls: int | None = None,
                                 strong_fallback_remaining: list[int] | None = None,
+                                usage_conn: Any = None,
                                 **kw: Any) -> list[dict[str, Any]]:
     """Run a second, wider search round when the first one is thin, obeying per-category Tavily budget."""
     found: dict[str, dict[str, Any]] = {}
@@ -705,6 +709,7 @@ def _extract_catalog_candidates(*, kind: str, target_field: str, settings: Setti
                 max_official_lookups=min(max_official_lookups, 8),
                 tavily_remaining=tavily_remaining,
                 strong_fallback_remaining=strong_fallback_remaining,
+                usage_conn=usage_conn,
                 **kw)
         except Exception:
             if found:
@@ -728,6 +733,7 @@ def _extract_once(
     queries_override: list[str] | None = None,
     tavily_remaining: list[int] | None = None,
     strong_fallback_remaining: list[int] | None = None,
+    usage_conn: Any = None,
 ) -> list[dict[str, Any]]:
     """Two-stage discovery:
     Stage A: Discover candidate NAMES from search snippets & pages (listicles/blogs allowed ONLY for names).
@@ -772,6 +778,9 @@ def _extract_once(
                     continue
                 seen_urls.add(u)
                 hits.append({**h, "url": u, "is_official": not _is_non_official_source(u)})
+            if usage_conn is not None:
+                from app.llm.planner_research import record_monthly_api_usage
+                record_monthly_api_usage(usage_conn, provider="tavily", credits=1, calls=1)
         except Exception as exc:
             logger.warning("Tavily gap search failed (%s/%s): %s", kind, q, exc)
 
@@ -868,6 +877,9 @@ def _extract_once(
                 tavily_remaining[0] -= 1
             try:
                 search_res = tavily_search(f'"{name}" official high school eligibility deadline', settings)
+                if usage_conn is not None:
+                    from app.llm.planner_research import record_monthly_api_usage
+                    record_monthly_api_usage(usage_conn, provider="tavily", credits=1, calls=1)
                 for r in search_res:
                     ru = strip_tracking_params(r.get("url"))
                     if not ru or not is_safe_public_url(ru) or _is_non_official_source(ru):
@@ -960,9 +972,11 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
         dl_text = f"{dl_text} (Closed)"
 
     # Rule 4: 'eligible' requires confirmed eligibility from an official page
+    # OR admin-approved verified status with non-empty eligibility evidence
     el_text = it.eligibility.strip() if it.eligibility else ""
     el_status = it.eligibility_status
-    if source_type == "official" and "eligibility" in confirmed:
+    has_el_evidence = bool(el_text) and not el_text.lower().startswith(("not verified", "not found", "unknown", "check official"))
+    if source_type == "official" and ("eligibility" in confirmed or (ver_status == "verified" and has_el_evidence)):
         if el_status != "excluded":
             el_status = "eligible"
     else:
@@ -1310,6 +1324,7 @@ def run_planner_pipeline(
                     max_official_lookups=max_per_kind,
                     max_tavily_calls=per_cat_tavily,
                     strong_fallback_remaining=strong_fallback_remaining,
+                    usage_conn=conn,
                 )
             except Exception as exc:
                 logger.warning("Gap research failed for %s: %s", kind, exc)

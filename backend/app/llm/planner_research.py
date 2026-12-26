@@ -406,3 +406,84 @@ def research_category_with_budget(
         paused_reason=paused_reason,
     )
     return items, checkpoint
+
+
+def reverify_catalog_rows(conn, settings: Settings, limit: int = 15, opp_year: int = 2027) -> dict[str, Any]:
+    """Re-verify unverified/auto-checked catalog rows by fetching their official URL directly (0 Tavily credits).
+    Updates confirmed_fields and checked_at. Never overwrites admin-approved 'verified' rows.
+    """
+    from app.llm.dossier_researcher import _safe_fetch_text
+
+    checked = 0
+    updated = 0
+    errors: list[str] = []
+    if conn is None:
+        return {"checked": 0, "updated": 0, "errors": []}
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT id, name, organizer, source_url, eligibility, deadline_at, deadline_text, verification_status
+            FROM pb_opportunity_catalog
+            WHERE verification_status <> 'verified'
+              AND verification_status <> 'rejected'
+              AND source_url IS NOT NULL
+            ORDER BY checked_at ASC NULLS FIRST, updated_at ASC
+            LIMIT %s
+            """,
+            (max(1, min(limit, 50)),),
+        )
+        rows = cur.fetchall()
+
+    for r in rows:
+        checked += 1
+        src = strip_tracking_params(r.get("source_url"))
+        if not src or _is_non_official_source(src):
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE pb_opportunity_catalog SET source_url = NULL, source_type = 'none', verification_status = 'watchlist', confirmed_fields = '{}', checked_at = now(), updated_at = now() WHERE id = %s",
+                    (r["id"],),
+                )
+            updated += 1
+            continue
+        if not _domain_belongs_to_organizer(src, r.get("organizer"), str(r.get("name") or "")):
+            continue
+        try:
+            page_txt = _safe_fetch_text(src, float(settings.per_page_timeout_seconds))
+        except Exception as exc:
+            errors.append(f"{r['name']}: {exc}")
+            continue
+        if not page_txt:
+            errors.append(f"{r['name']}: fetch returned empty")
+            continue
+        confirmed = _evaluate_official_confirmation(
+            name=str(r.get("name") or ""),
+            opp_year=opp_year,
+            eligibility=r.get("eligibility"),
+            deadline_at=str(r["deadline_at"])[:10] if r.get("deadline_at") else None,
+            deadline_text=r.get("deadline_text"),
+            official_text=page_txt[:12000],
+        )
+        missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
+        new_status = "auto_checked" if not missing else ("partially_confirmed" if confirmed else "unverified")
+        note = (
+            f"Auto-checked on organizer domain ({', '.join(confirmed)}). Pending admin approval."
+            if not missing
+            else (f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}." if confirmed else f"Official page fetched; missing: {', '.join(missing)}.")
+        )
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE pb_opportunity_catalog
+                SET confirmed_fields = %s,
+                    verification_status = %s,
+                    verification_note = %s,
+                    source_type = 'official',
+                    checked_at = now(),
+                    updated_at = now()
+                WHERE id = %s AND verification_status <> 'verified'
+                """,
+                (confirmed, new_status, note, r["id"]),
+            )
+        updated += 1
+    return {"checked": checked, "updated": updated, "errors": errors}

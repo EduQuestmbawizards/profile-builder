@@ -206,3 +206,119 @@ def test_per_category_tavily_budget_and_strong_fallback_cap_of_3(monkeypatch):
     assert tavily_calls["n"] <= 4
     assert strong_calls["n"] <= 3
     assert fallback_budget[0] >= 0
+
+
+def test_sports_searches_actual_sport_not_target_field_and_drops_offtopic(monkeypatch):
+    from app.config import Settings
+    from app.llm import planner_dynamic as pd
+    from app.llm import planner_research as pr
+    from app.planner_schema import PlannerItemView
+
+    seen_args = []
+
+    def fake_research(**kw):
+        seen_args.append((kw["category"], kw["topic"], kw["target_field"]))
+        items = [
+            PlannerItemView(catalog_id="s1", kind="competition", name="National Basketball Championship", category="Sports"),
+            PlannerItemView(catalog_id="s2", kind="competition", name="Economics Olympiad 2027", category="Economics"),
+        ]
+        return items, pr.CategoryCheckpoint(category=kw["category"], status="done", tier_reached=1, queries_tried=[], items_count=2)
+
+    monkeypatch.setattr(pr, "research_category_with_budget", fake_research)
+    tabs = pd.build_activity_tabs(
+        conn=None,
+        profile={"goals": {"target_major": "Economics and Finance", "sports": "basketball and football"}, "hobbies": ["debate"]},
+        existing=[],
+        opp_year=2027,
+        settings=Settings(dev_api_mode="replay"),
+    )
+    by_cat = {cat: (topic, tf) for cat, topic, tf in seen_args}
+    # Sports MUST NOT include Economics and Finance
+    assert "economics" not in by_cat["Sports Opportunities"][1].lower()
+    assert "basketball" in by_cat["Sports Opportunities"][0].lower()
+    # Debate MAY combine with target_field
+    assert "economics" in by_cat["Debate & MUN"][1].lower()
+    # Off-topic Economics Olympiad dropped from Sports tab
+    sports_tab = next(t for t in tabs if t["title"] == "Sports Opportunities")
+    names = [i["name"] for i in sports_tab["items"]]
+    assert "National Basketball Championship" in names
+    assert "Economics Olympiad 2027" not in names
+
+
+def test_new_third_party_hosts_and_admin_verified_eligibility():
+    from datetime import date
+    from app.llm import planner_graph as pg
+    from app.planner_schema import PlannerItemView
+
+    for bad_url in (
+        "https://orieladmissions.com/business-competitions-for-high-school-students",
+        "https://extracurricularhub.com/extracurriculars/ieo",
+        "https://ecfinder.org/economics-programs-for-high-school-students",
+    ):
+        assert pg._is_non_official_source(bad_url)
+        v = pg._verify_item_accuracy(
+            PlannerItemView(catalog_id="x", kind="competition", name="Test", source_url=bad_url),
+            date(2026, 12, 26),
+        )
+        assert v.source_url is None
+        assert v.verification_status == "watchlist"
+
+    # Admin-approved row with official URL and real eligibility evidence counts as eligible
+    ok = pg._verify_item_accuracy(
+        PlannerItemView(
+            catalog_id="adm-1",
+            kind="competition",
+            name="Alpha Olympiad",
+            organizer="Alpha Org",
+            source_url="https://alpha.org/2027",
+            source_type="official",
+            verification_status="verified",
+            eligibility="High school students grades 9-12",
+            confirmed_fields=[],
+        ),
+        date(2026, 12, 26),
+    )
+    assert ok.verification_status == "verified"
+    assert ok.eligibility_status == "eligible"
+
+
+def test_reverify_catalog_rows_and_tavily_metering(db_url: str, monkeypatch):
+    import psycopg
+    from app.config import Settings
+    from app.llm import dossier_researcher as dr
+    from app.llm import planner_graph as pg
+    from app.llm import planner_research as pr
+
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO pb_opportunity_catalog (kind, name, organizer, source_url, source_type, eligibility, deadline_text, verification_status)
+                VALUES ('competition', 'Alpha Med Olympiad', 'Alpha Med Foundation', 'https://alphamed.org/2027', 'official', 'Grades 9-12', 'March 15, 2027', 'unverified')
+                RETURNING id
+                """
+            )
+            row_id = cur.fetchone()[0]
+
+        monkeypatch.setattr(
+            dr,
+            "_safe_fetch_text",
+            lambda url, _t: "Alpha Med Olympiad 2027 high school grades 9-12 deadline March 15, 2027",
+        )
+        res = pr.reverify_catalog_rows(conn, Settings(dev_api_mode="replay"), limit=5, opp_year=2027)
+        assert res["checked"] == 1 and res["updated"] == 1
+        with conn.cursor() as cur:
+            cur.execute("SELECT confirmed_fields, verification_status, checked_at FROM pb_opportunity_catalog WHERE id = %s", (row_id,))
+            cf, vs, ca = cur.fetchone()
+        assert {"name", "cycle", "eligibility", "deadline"}.issubset(set(cf))
+        assert vs == "auto_checked"
+        assert ca is not None
+
+        # Main pipeline Tavily metering (discovery + official lookup)
+        monkeypatch.setattr(pg, "tavily_search", lambda q, _s: [{"url": "https://alphamed.org/2027", "title": "Alpha", "content": "text"}])
+        monkeypatch.setattr(pg, "_safe_fetch_text", lambda u, _t: "Alpha Med Olympiad 2027 grades 9-12")
+        monkeypatch.setattr(pg, "call_gemini_json", lambda **_kw: {"items": [{"name": "Beta Med Contest", "organizer": "Beta", "source_url": None}]})
+        pg._extract_once(kind="competition", target_field="medicine", settings=Settings(dev_api_mode="replay"), max_queries=1, max_official_lookups=1, usage_conn=conn)
+        usage = pr.get_monthly_tavily_usage(conn)
+        assert usage["calls_count"] == 2  # 1 discovery + 1 official lookup
+        assert usage["credits_used"] == 2

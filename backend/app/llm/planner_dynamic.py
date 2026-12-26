@@ -16,6 +16,16 @@ _ACTIVITY_TOPICS = {
     "Volunteering & Service": ("volunteer", "volunteering", "community service", "ngo", "social work"),
 }
 
+# Only Debate & MUN may combine with target_field; unrelated activity tabs search by the activity itself.
+_FIELD_COMBINABLE_TOPICS = {"Debate & MUN"}
+
+_ON_TOPIC_KEYWORDS = {
+    "Sports Opportunities": ("sport", "sports", "athlet", "tournament", "championship", "league", "cup", "basketball", "football", "soccer", "cricket", "tennis", "badminton", "swim", "track", "chess", "varsity", "olympic"),
+    "Debate & MUN": ("debate", "mun", "model united nations", "speaking", "speech", "rhetoric", "parliamentary", "congress", "diplomacy", "economics"),
+    "Arts & Creative": ("art", "arts", "music", "dance", "theatre", "theater", "painting", "drawing", "photo", "film", "design", "creative", "gallery", "conservatory", "choir", "orchestra"),
+    "Volunteering & Service": ("volunteer", "service", "community", "ngo", "nonprofit", "charity", "impact", "outreach", "civic", "fellowship", "leadership"),
+}
+
 
 def has_word(text: str, keys) -> bool:
     return any(re.search(rf"\b{re.escape(k)}\b", text) for k in keys)
@@ -29,14 +39,44 @@ def field_tag(field: str) -> str:
     return words[0] if words else "general"
 
 
+def _profile_activity_blob(profile: dict[str, Any]) -> str:
+    goals = profile.get("goals") if isinstance(profile.get("goals"), dict) else {}
+    return " ".join(
+        str(v)
+        for v in (
+            profile.get("hobbies"),
+            profile.get("achievements"),
+            goals.get("sports"),
+            goals.get("current_activities"),
+            goals.get("leadership_roles"),
+        )
+        if v
+    ).lower()
+
+
 def activity_topics(profile: dict[str, Any], limit: int = 3) -> list[str]:
     """Tabs only for things the student actually filled."""
-    goals = profile.get("goals") if isinstance(profile.get("goals"), dict) else {}
-    blob = " ".join(str(v) for v in (
-        profile.get("hobbies"), profile.get("achievements"), goals.get("sports"),
-        goals.get("current_activities"), goals.get("leadership_roles"),
-    ) if v).lower()
+    blob = _profile_activity_blob(profile)
     return [t for t, keys in _ACTIVITY_TOPICS.items() if has_word(blob, keys)][:limit]
+
+
+def extract_activity_query_term(profile: dict[str, Any], topic: str) -> str:
+    """Return the student's actual sport/art/activity words (e.g. 'basketball football') instead of generic topic label."""
+    blob = _profile_activity_blob(profile)
+    keys = _ACTIVITY_TOPICS.get(topic, ())
+    matched = [k for k in keys if has_word(blob, (k,)) and k not in ("sport", "sports", "art", "arts")]
+    if matched:
+        return " ".join(matched[:3])
+    return topic.replace(" Opportunities", "").replace(" & Creative", "").replace(" & Service", "")
+
+
+def is_on_topic_for_activity(topic: str, item_name: str, item_category: str = "", item_why: str = "") -> bool:
+    """Drop off-topic results for unrelated activity tabs (e.g. Economics competitions in Sports Opportunities)."""
+    kws = _ON_TOPIC_KEYWORDS.get(topic)
+    if not kws:
+        return True
+    blob = f"{item_name} {item_category} {item_why}".lower()
+    return any(k in blob for k in kws)
 
 
 def round_queries(kind: str, field: str, country: str, year: int) -> list[str]:
@@ -59,7 +99,7 @@ def build_activity_tabs(
     budget_per_tab: int = 6,
 ) -> list[dict]:
     """Keep manual custom tabs, REMOVE auto-created activity tabs whose activity was removed,
-    and research active activity tabs with progress & 'Research paused' on quota errors.
+    and research active activity tabs by the activity itself (not target_field, except Debate & MUN).
     """
     from uuid import uuid4
     from app.llm.planner_graph import _parse_grade_num
@@ -68,7 +108,6 @@ def build_activity_tabs(
     active_topics = activity_topics(profile)
     active_topics_low = {t.lower() for t in active_topics}
 
-    # Keep ALL manually added tabs; remove auto-created activity tabs when student removed that activity
     tabs: list[dict] = []
     for t in (existing or []):
         if t.get("source") == "auto_activity" and str(t.get("topic") or "").lower() not in active_topics_low:
@@ -82,12 +121,16 @@ def build_activity_tabs(
             continue
         if on_step:
             on_step(f"Researching activity tab: {topic}")
+
+        # Unrelated tabs (Sports, Arts, Volunteering) search by the student's actual activity ONLY — not target_field.
+        query_term = extract_activity_query_term(profile, topic)
+        scoped_field = str(goals.get("target_major") or "") if topic in _FIELD_COMBINABLE_TOPICS else query_term
         try:
             items, cp = research_category_with_budget(
                 conn=conn,
                 category=topic,
-                topic=topic,
-                target_field=str(goals.get("target_major") or ""),
+                topic=query_term,
+                target_field=scoped_field,
                 student_country=str(profile.get("citizenship") or ""),
                 student_citizenship=str(profile.get("citizenship") or ""),
                 target_countries=[str(c) for c in (profile.get("countries") or [])],
@@ -98,8 +141,15 @@ def build_activity_tabs(
                 budget_cap=budget_per_tab,
                 settings=settings,
             )
-            serialized_items = [i.model_dump(mode="json") for i in items]
-            serialized_cp = cp.model_dump(mode="json")
+            # Drop off-topic items (e.g. economics contests sneaking into Sports Opportunities)
+            filtered_items = [
+                i for i in items
+                if is_on_topic_for_activity(topic, i.name, i.category, i.why_it_matters)
+            ]
+            serialized_items = [i.model_dump(mode="json") for i in filtered_items]
+            cp_dict = cp.model_dump(mode="json")
+            cp_dict["items_count"] = len(filtered_items)
+            serialized_cp = cp_dict
         except Exception as exc:
             is_quota = is_quota_or_rate_limit_error(exc)
             logger.warning("Activity tab research error (%s): %s", topic, exc)
