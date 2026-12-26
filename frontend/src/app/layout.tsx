@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({
@@ -9,9 +9,16 @@ const inter = Inter({
   display: "swap",
 });
 
+const outfit = Outfit({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  variable: "--font-outfit",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "AI Profile Builder — EduQuest",
-  description: "Personalised college profile report, Common Data Set insights, and roadmap builder",
+  title: "EduQuest Elite Planner — AI Profile Builder",
+  description: "Personalised college profile planner, Common Data Set insights, and roadmap builder",
   icons: {
     icon: "/favicon.png",
     shortcut: "/favicon.png",
@@ -21,9 +28,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${outfit.variable}`} suppressHydrationWarning>
       <body
-        className="min-h-screen bg-[#f8fafc] font-sans text-[#0f172a] antialiased selection:bg-blue-100 selection:text-blue-900"
+        className="min-h-screen bg-[#F8FAFC] font-sans text-[#1e293b] antialiased selection:bg-teal-100 selection:text-teal-900"
         suppressHydrationWarning
       >
         {children}

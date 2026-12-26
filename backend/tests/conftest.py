@@ -28,6 +28,7 @@ MIGRATION_004_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations
 MIGRATION_005_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "005_report_v2.sql"
 MIGRATION_006_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "006_pb_cds.sql"
 MIGRATION_007_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "007_pb_cds_verified.sql"
+MIGRATION_008_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "008_pb_elite_planner.sql"
 
 
 def get_test_db_url() -> str:
@@ -160,6 +161,7 @@ def setup_local_supabase_db(db_url: str):
             cur.execute(sql_005)
             cur.execute(MIGRATION_006_PATH.read_text(encoding="utf-8"))
             cur.execute(MIGRATION_007_PATH.read_text(encoding="utf-8"))
+            cur.execute(MIGRATION_008_PATH.read_text(encoding="utf-8"))
     yield
     close_pool()
 
@@ -174,6 +176,10 @@ def clean_pb_tables(db_url: str):
             cur.execute(
                 """
                 TRUNCATE TABLE
+                    pb_planner_item_states,
+                    pb_planner_items,
+                    pb_planners,
+                    pb_opportunity_catalog,
                     pb_student_cds,
                     pb_cds,
                     pb_chat_messages,

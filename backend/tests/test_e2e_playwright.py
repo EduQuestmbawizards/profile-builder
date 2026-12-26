@@ -91,7 +91,7 @@ def test_playwright_e2e_replay_generate_navigate_ask_ai_and_export_pdf(
             f"International Economics Olympiad 2027 open to Grade 11 students in India. Deadline {future}. Fee Free.",
         )
 
-    def fake_llm(*, system_prompt: str, user_payload: dict, settings, timeout_override=None):
+    def fake_llm(*, system_prompt: str, user_payload: dict, settings, timeout_override=None, **_kw):
         if "Profiler agent" in system_prompt:
             return {
                 "structured_profile": {
@@ -273,7 +273,7 @@ def test_playwright_e2e_replay_generate_navigate_ask_ai_and_export_pdf(
             page.wait_for_selector("text=The Ultimate Guide to Profile Building", timeout=25000)
 
             # Navigate sections via left navigator
-            page.click('a[href="#sec-project_ideas"]')
+            page.locator('nav[aria-label="Report index"] button', has_text="Project Ideas").first.click()
             assert page.locator("#sec-project_ideas").is_visible()
             assert page.locator("text=EcoFootball Analytics").is_visible()
 

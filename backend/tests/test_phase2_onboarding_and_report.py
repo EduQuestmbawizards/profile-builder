@@ -122,7 +122,7 @@ def test_pii_never_sent_to_llm_including_free_text(db_conn, client: TestClient, 
 
     captured_payloads: list[str] = []
 
-    def fake_gemini_post(url, json=None, timeout=None):
+    def fake_gemini_post(url, json=None, timeout=None, **_kw):
         serialized = json["contents"][0]["parts"][0]["text"]
         captured_payloads.append(serialized)
         sys_text = json["systemInstruction"]["parts"][0]["text"]
@@ -197,7 +197,7 @@ def test_profiler_pydantic_validation_and_max_three_followup_questions(
     client.post("/api/auth/bootstrap", json={"role": "student", "name": "Vague"}, headers=headers)
     client.put(f"/api/students/{s_id}/profile", json=_full_profile_payload(), headers=headers)
 
-    def fake_post(url, json=None, timeout=None):
+    def fake_post(url, json=None, timeout=None, **_kw):
         return _mock_gemini_response(
             {
                 "structured_profile": {"academic_stage": "Grade 11", "board": "CBSE"},
@@ -343,7 +343,7 @@ def test_stale_job_cleaned_and_two_parallel_generate_requests_only_one_runs(
 
     barrier = threading.Event()
 
-    def slow_gemini_post(url, json=None, timeout=None):
+    def slow_gemini_post(url, json=None, timeout=None, **_kw):
         sys_text = json["systemInstruction"]["parts"][0]["text"]
         if "Profiler agent" in sys_text:
             barrier.wait(timeout=2.0)
@@ -406,7 +406,7 @@ def test_basic_report_requires_review_rate_limit_and_llm_failure_no_partial_repo
     client.put(f"/api/students/{s_id}/profile", json=_full_profile_payload(), headers=s_headers)
 
     # 1. LLM failure -> generic error, zero pb_reports rows, job marked failed
-    def failing_post(url, json=None, timeout=None):
+    def failing_post(url, json=None, timeout=None, **_kw):
         raise httpx.ReadTimeout("raw upstream timeout secret-detail")
 
     monkeypatch.setattr("app.llm.gemini_client.httpx.post", failing_post)
@@ -428,7 +428,7 @@ def test_basic_report_requires_review_rate_limit_and_llm_failure_no_partial_repo
     assert retry_res.status_code == 200
 
     # 3. With cooldown cleared and working LLM -> creates draft report with requires_review=True
-    def ok_post(url, json=None, timeout=None):
+    def ok_post(url, json=None, timeout=None, **_kw):
         sys_text = json["systemInstruction"]["parts"][0]["text"]
         if "Profiler agent" in sys_text:
             return _mock_gemini_response(

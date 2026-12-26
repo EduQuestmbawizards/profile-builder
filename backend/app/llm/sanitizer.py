@@ -22,6 +22,9 @@ _FORBIDDEN_KEYS = frozenset(
         "guardian_email",
         "parent_name",
         "parent_email",
+        "date_of_birth",
+        "dob",
+        "citizenship",
     }
 )
 

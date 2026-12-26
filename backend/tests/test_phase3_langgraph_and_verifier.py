@@ -147,7 +147,7 @@ def test_end_to_end_dossier_pipeline_fills_all_8_sections_with_expected_window_a
 
     captured_extraction_prompts: list[str] = []
 
-    def fake_llm(system_prompt: str, user_payload: dict, settings, timeout_override=None):
+    def fake_llm(system_prompt: str, user_payload: dict, settings, timeout_override=None, **_kw):
         if "Profiler agent" in system_prompt:
             return {
                 "structured_profile": {
@@ -446,7 +446,7 @@ def test_writer_drops_invented_url_and_roadmap_unlinked_item_has_no_deadline_or_
     monkeypatch.setattr("app.llm.graph.research_dossiers", lambda **kw: [verified_dossier])
     monkeypatch.setattr(
         "app.llm.report_writer.call_gemini_json",
-        lambda system_prompt, user_payload, settings: (
+        lambda system_prompt, user_payload, settings, **_kw: (
             {"title": "Field Overview", "theory": "T", "scope": "S", "careers": ["C"]}
             if "Field Overview" in system_prompt
             else {"title": "Profile Analysis", "strengths": ["S"], "gaps": ["G"], "summary": "Sum"}
@@ -454,7 +454,7 @@ def test_writer_drops_invented_url_and_roadmap_unlinked_item_has_no_deadline_or_
     )
     monkeypatch.setattr(
         "app.llm.graph.call_gemini_json",
-        lambda system_prompt, user_payload, settings: {
+        lambda system_prompt, user_payload, settings, **_kw: {
             "colleges": [
                 {
                     "tier": "dream",

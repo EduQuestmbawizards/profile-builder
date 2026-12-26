@@ -1,0 +1,217 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { AlertCircle, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { createSupabaseBrowserClient } from "@/lib/supabase";
+import { api, getDestinationForUser, UserMe } from "@/lib/api";
+import { ElitePlanner } from "@/components/elite-planner/elite-planner";
+import { DecisionValue, PathwayDecisions, PlannerRecord } from "@/types/planner";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+export default function StudentPlannerPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<UserMe | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [planner, setPlanner] = useState<PlannerRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [liveStep, setLiveStep] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadPlanner = useCallback(async (accessToken: string, studentId: string) => {
+    const res = await fetch(`${API_BASE}/api/students/${studentId}/planner`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.status === 404) {
+      setPlanner(null);
+      return;
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(body?.detail || "Failed to load planner");
+    }
+    setPlanner((await res.json()) as PlannerRecord);
+  }, []);
+
+  useEffect(() => {
+    async function init() {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const { data } = await supabase.auth.getSession();
+        if (!data.session) {
+          router.replace("/login");
+          return;
+        }
+        const accessToken = data.session.access_token;
+        const me = await api.me(accessToken);
+        if (me.role !== "student" || me.consent_status === "pending") {
+          router.replace(getDestinationForUser(me));
+          return;
+        }
+        setUser(me);
+        setToken(accessToken);
+        await loadPlanner(accessToken, me.id);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load Elite Planner");
+      } finally {
+        setLoading(false);
+      }
+    }
+    init();
+  }, [router, loadPlanner]);
+
+  async function handleGenerate(tab?: string) {
+    if (!token || !user) return;
+    setGenerating(true);
+    setError(null);
+    setLiveStep(tab ? `Retrying ${tab}…` : "Starting planner generation…");
+    try {
+      const url = `${API_BASE}/api/students/${user.id}/planner/generate${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok || !res.body) {
+        throw new Error("Planner generation request failed.");
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+        for (const ev of events) {
+          const line = ev.split("\n").find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          const payload = JSON.parse(line.slice(6));
+          if (payload.type === "step") setLiveStep(payload.step);
+          else if (payload.type === "done" && payload.planner) setPlanner(payload.planner as PlannerRecord);
+          else if (payload.type === "error") throw new Error(payload.message || "Planner generation failed.");
+        }
+      }
+      setLiveStep(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Planner generation failed. Please retry.");
+      setLiveStep(null);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleUpdateDecision(catalogId: string, decision: DecisionValue) {
+    if (!token || !user) return;
+    await fetch(`${API_BASE}/api/students/${user.id}/planner/items/${encodeURIComponent(catalogId)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    });
+  }
+
+  async function handleUpdateScores(
+    catalogId: string,
+    scores: {
+      score_academic?: number | null;
+      score_eligibility?: number | null;
+      score_affordability?: number | null;
+      score_schedule?: number | null;
+    }
+  ) {
+    if (!token || !user) return;
+    await fetch(`${API_BASE}/api/students/${user.id}/planner/items/${encodeURIComponent(catalogId)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(scores),
+    });
+  }
+
+  async function handleUpdatePathway(key: keyof PathwayDecisions, decision: DecisionValue) {
+    if (!token || !user) return;
+    await fetch(`${API_BASE}/api/students/${user.id}/planner/pathways`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ [key]: decision }),
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center gap-2 text-sm text-slate-600">
+        <Loader2 className="h-4 w-4 animate-spin text-[#0D7377]" />
+        Loading EduQuest Elite Planner…
+      </div>
+    );
+  }
+
+  if (!planner) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+        <Card className="max-w-lg w-full">
+          <CardHeader>
+            <CardTitle className="font-heading text-xl text-[#0f172a]">EduQuest Elite Planner</CardTitle>
+            <CardDescription>
+              Generate your 7-tab master planner from your onboarding profile and verified opportunity catalog.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {generating && liveStep && (
+              <div className="flex items-center gap-2 rounded-lg border border-teal-200 bg-[#f0fdfa] px-3 py-2 text-sm text-[#0D7377]">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {liveStep}
+              </div>
+            )}
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => handleGenerate()} disabled={generating}>
+                <Sparkles className="h-4 w-4" />
+                {generating ? "Generating…" : "Generate Elite Planner"}
+              </Button>
+              <Link href="/student/report">
+                <Button variant="outline">View A4 Report</Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      {error && (
+        <div className="no-print sticky top-0 z-50 flex items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => handleGenerate()} disabled={generating}>
+            <RefreshCw className="h-3 w-3" /> Retry
+          </Button>
+        </div>
+      )}
+      {generating && liveStep && (
+        <div className="no-print sticky top-0 z-50 flex items-center justify-center gap-2 border-b border-teal-200 bg-[#f0fdfa] px-4 py-2 text-xs font-medium text-[#0D7377]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {liveStep}
+        </div>
+      )}
+      <ElitePlanner
+        planner={planner}
+        reportLinkHref="/student/report"
+        onUpdateItemDecision={handleUpdateDecision}
+        onUpdateItemScores={handleUpdateScores}
+        onUpdatePathwayDecision={handleUpdatePathway}
+        onRetryTab={(tab) => handleGenerate(tab)}
+      />
+    </div>
+  );
+}

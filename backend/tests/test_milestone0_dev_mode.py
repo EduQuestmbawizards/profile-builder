@@ -218,7 +218,7 @@ def test_generate_mode_section_updates_only_requested_section(
         ),
     )
 
-    def fake_llm(system_prompt, user_payload, settings, timeout_override=None):
+    def fake_llm(system_prompt, user_payload, settings, timeout_override=None, **_kw):
         if "Suggest 5 to 8" in system_prompt:
             return {"names": ["Global Debate 2027"]}
         if "research extraction agent" in system_prompt.lower():
