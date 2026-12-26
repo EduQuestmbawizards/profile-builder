@@ -126,16 +126,27 @@ export default function AdminDashboardPage() {
       user={user}
       navItems={[
         { label: "Overview & Users", href: "/admin", active: true },
+        { label: "Catalog Review Queue", href: "/admin/catalog" },
         { label: "Report v2 Content", href: "/admin/content" },
         { label: "CDS Library", href: "/admin/cds" },
       ]}
     >
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Admin Dashboard</h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Manage AI Profile Builder users, counsellor approvals, assignments, and access.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Admin Dashboard</h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Manage AI Profile Builder users, counsellor approvals, opportunity catalog verification, and access.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/admin/catalog">
+              <Button size="sm">Open Catalog Review Queue</Button>
+            </Link>
+            <Link href="/admin/cds">
+              <Button size="sm" variant="outline">CDS Library</Button>
+            </Link>
+          </div>
         </div>
 
         {error && (

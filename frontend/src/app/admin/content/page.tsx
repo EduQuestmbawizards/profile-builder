@@ -96,7 +96,8 @@ export default function AdminContentPage() {
     <AppShell
       user={user}
       navItems={[
-        { label: "Admin Dashboard", href: "/admin" },
+        { label: "Overview & Users", href: "/admin" },
+        { label: "Catalog Review Queue", href: "/admin/catalog" },
         { label: "Report v2 Content", href: "/admin/content", active: true },
         { label: "CDS Library", href: "/admin/cds" },
       ]}

@@ -164,6 +164,7 @@ export default function AdminCdsLibraryPage() {
       user={user}
       navItems={[
         { label: "Overview & Users", href: "/admin" },
+        { label: "Catalog Review Queue", href: "/admin/catalog" },
         { label: "Report v2 Content", href: "/admin/content" },
         { label: "CDS Library", href: "/admin/cds", active: true },
       ]}

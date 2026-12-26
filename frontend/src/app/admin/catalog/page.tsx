@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AppShell } from "@/components/app-shell";
+import { api, getDestinationForUser, UserMe } from "@/lib/api";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -52,6 +54,8 @@ const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
 };
 
 export default function AdminCatalogReviewPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<UserMe | null>(null);
   const [rows, setRows] = useState<CatalogRow[]>([]);
   const [filter, setFilter] = useState<"review_queue" | "all" | "verified" | "rejected">("review_queue");
   const [loading, setLoading] = useState(true);
@@ -75,7 +79,32 @@ export default function AdminCatalogReviewPage() {
   }
 
   useEffect(() => {
-    loadRows(filter);
+    async function init() {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const { data } = await supabase.auth.getSession();
+        if (!data.session) {
+          router.replace("/login");
+          return;
+        }
+        const me = await api.me(data.session.access_token);
+        if (me.role !== "admin") {
+          router.replace(getDestinationForUser(me));
+          return;
+        }
+        setUser(me);
+        await loadRows(filter);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load admin session");
+        setLoading(false);
+      }
+    }
+    init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router]);
+
+  useEffect(() => {
+    if (user) loadRows(filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
 
@@ -119,23 +148,36 @@ export default function AdminCatalogReviewPage() {
     }
   }
 
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+        {error || "Loading catalog review queue..."}
+      </div>
+    );
+  }
+
   return (
-    <main className="min-h-screen bg-[#F8FAFC] p-6 text-[#1e293b]">
-      <div className="mx-auto max-w-6xl space-y-5">
+    <AppShell
+      user={user}
+      navItems={[
+        { label: "Overview & Users", href: "/admin" },
+        { label: "Catalog Review Queue", href: "/admin/catalog", active: true },
+        { label: "Report v2 Content", href: "/admin/content" },
+        { label: "CDS Library", href: "/admin/cds" },
+      ]}
+    >
+      <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <Link href="/admin" className="text-xs font-medium text-[#0f766e] hover:underline">
-              ← Back to Admin
-            </Link>
-            <h1 className="font-heading text-2xl font-bold text-[#1B365D] mt-1">
+            <h1 className="font-heading text-2xl font-bold text-[#1B365D]">
               Opportunity Catalog Review Queue
             </h1>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 mt-1">
               Automatic results are labelled <strong>Auto-checked</strong>. Only rows approved here become{" "}
               <strong>Verified</strong>.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {(
               [
                 ["review_queue", "Review queue"],
@@ -315,6 +357,6 @@ export default function AdminCatalogReviewPage() {
           </div>
         )}
       </div>
-    </main>
+    </AppShell>
   );
 }
