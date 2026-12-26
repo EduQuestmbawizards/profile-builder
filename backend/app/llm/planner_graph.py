@@ -757,12 +757,17 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
         ver_status = "unverified"
         ver_note = f"Domain does not match organizer ({it.organizer or 'unknown'}); not verified."
         confirmed = []
+    elif ver_status == "rejected":
+        pass
+    elif ver_status == "verified":
+        # Admin-approved row stays 'verified'
+        source_type = "official"
     else:
         source_type = "official"
         missing = [f for f in _REQUIRED_CONFIRM_FIELDS if f not in confirmed]
         if not missing:
-            ver_status = "verified"
-            ver_note = f"Confirmed on official organizer page: {', '.join(confirmed)}."
+            ver_status = "auto_checked"
+            ver_note = f"Auto-checked on organizer domain ({', '.join(confirmed)}). Pending admin approval to mark verified."
         elif confirmed:
             ver_status = "partially_confirmed"
             ver_note = f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
@@ -813,13 +818,22 @@ def _verify_item_accuracy(it: PlannerItemView, today: date, *, opp_year: int | N
 
 
 def _rank_items(items: list[PlannerItemView]) -> list[PlannerItemView]:
-    """Rank open verified items highest, then partially_confirmed, unverified, previous_cycle, watchlist, closed."""
-    status_order = {"verified": 0, "partially_confirmed": 1, "unverified": 2, "previous_cycle": 3, "watchlist": 4, "closed": 5}
+    """Rank admin-verified items highest, then auto_checked, partially_confirmed, unverified, previous_cycle, watchlist, closed."""
+    status_order = {
+        "verified": 0,
+        "auto_checked": 1,
+        "partially_confirmed": 2,
+        "unverified": 3,
+        "previous_cycle": 4,
+        "watchlist": 5,
+        "closed": 6,
+        "rejected": 7,
+    }
     return sorted(
         items,
         key=lambda x: (
             1 if x.is_closed else 0,
-            status_order.get(x.verification_status, 4),
+            status_order.get(x.verification_status, 5),
             -(x.profile_value or 0),
             x.name.lower(),
         ),
@@ -1116,8 +1130,8 @@ def run_planner_pipeline(
                     ver_note = f"Domain does not match organizer ({cand.get('organizer') or 'unknown'}); not verified."
                     el_status = "unknown"
                 elif not missing:
-                    ver_status = "verified"
-                    ver_note = f"Confirmed on official organizer page: {', '.join(confirmed)}."
+                    ver_status = "auto_checked"
+                    ver_note = f"Auto-checked on organizer domain ({', '.join(confirmed)}). Pending admin approval to mark verified."
                 elif confirmed:
                     ver_status = "partially_confirmed"
                     ver_note = f"Partially confirmed: {', '.join(confirmed)}. Missing: {', '.join(missing)}."
@@ -1285,12 +1299,22 @@ def run_planner_pipeline(
             on_step("Assembling Elite Planner")
         groups: dict[str, list[PlannerItemView]] = {}
         for it in state.get("matched_competitions", []):
-            if it.is_closed:
+            if it.is_closed or it.verification_status == "rejected":
                 continue
-            grp = "Verification Pending — Watchlist" if it.verification_status == "watchlist" else it.category
+            # Any unknown-eligibility or watchlist row goes ONLY in the Watchlist group
+            if it.verification_status == "watchlist" or it.eligibility_status == "unknown":
+                grp = "Verification Pending — Watchlist"
+            else:
+                grp = it.category
             groups.setdefault(grp, []).append(it)
-        active_enrichment = [it for it in state.get("matched_enrichment", []) if not it.is_closed]
-        active_summer = [it for it in state.get("matched_summer", []) if not it.is_closed]
+        active_enrichment = [
+            it for it in state.get("matched_enrichment", [])
+            if not it.is_closed and it.verification_status != "rejected"
+        ]
+        active_summer = [
+            it for it in state.get("matched_summer", [])
+            if not it.is_closed and it.verification_status != "rejected"
+        ]
         tf = state["target_field"]
         content = PlannerContent(
             student_first_name=state["student_first_name"],

@@ -142,9 +142,13 @@ def test_planner_generate_persist_approval_isolation_and_live_dates(client: Test
     assert r_pw.status_code == 200
     assert r_pw.json()["pathway_decisions"]["data_science"] == "Approved by Family"
 
-    # 3. Student CANNOT self-approve; assigned counsellor CAN
+    # 3. Student CANNOT self-approve; assigned counsellor CAN (after acknowledging unverified counts)
     assert client.patch(f"/api/students/{stu_a}/planner/approve", headers=hdr_a).status_code == 403
-    ok_app = client.patch(f"/api/students/{stu_a}/planner/approve", headers=hdr_c)
+    ok_app = client.patch(
+        f"/api/students/{stu_a}/planner/approve",
+        json={"acknowledge_unverified": True},
+        headers=hdr_c,
+    )
     assert ok_app.status_code == 200
     assert ok_app.json()["status"] == "published"
     assert ok_app.json()["approved_by"] == couns

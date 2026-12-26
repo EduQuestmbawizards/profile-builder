@@ -104,7 +104,7 @@ def test_verified_requires_all_4_else_partially_confirmed_and_eligible_requires_
         date(2026, 12, 26),
         opp_year=2027,
     )
-    assert ok.verification_status == "verified"
+    assert ok.verification_status == "auto_checked"
     assert ok.eligibility_status == "eligible"
 
     # Missing deadline -> partially_confirmed (not verified), shows missing

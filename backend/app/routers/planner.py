@@ -47,6 +47,40 @@ class CatalogPatch(BaseModel):
     verification_note: str | None = None
 
 
+class CatalogReviewAction(BaseModel):
+    action: str  # "approve" | "reject"
+    note: str | None = None
+
+
+class PlannerApproveBody(BaseModel):
+    acknowledge_unverified: bool = False
+
+
+def _compute_review_summary(content: dict[str, Any]) -> dict[str, int]:
+    """Count unverified and unknown-eligibility items across a planner so counsellors see them before approving."""
+    items: list[dict[str, Any]] = []
+    comps = content.get("competitions") if isinstance(content, dict) else None
+    if isinstance(comps, dict) and isinstance(comps.get("groups"), dict):
+        for arr in comps["groups"].values():
+            if isinstance(arr, list):
+                items.extend(x for x in arr if isinstance(x, dict))
+    for k in ("enrichment", "summer"):
+        arr = content.get(k) if isinstance(content, dict) else None
+        if isinstance(arr, list):
+            items.extend(x for x in arr if isinstance(x, dict))
+    unverified_count = sum(1 for x in items if str(x.get("verification_status") or "") != "verified")
+    unknown_eligibility_count = sum(1 for x in items if str(x.get("eligibility_status") or "unknown") == "unknown")
+    auto_checked_count = sum(1 for x in items if str(x.get("verification_status") or "") == "auto_checked")
+    watchlist_count = sum(1 for x in items if str(x.get("verification_status") or "") == "watchlist")
+    return {
+        "total_items": len(items),
+        "unverified_count": unverified_count,
+        "unknown_eligibility_count": unknown_eligibility_count,
+        "auto_checked_count": auto_checked_count,
+        "watchlist_count": watchlist_count,
+    }
+
+
 def _assert_student_access(user: AuthenticatedUser, student_id: str, *, allow_counsellor: bool = True) -> None:
     if user.role == "admin":
         return
@@ -117,7 +151,14 @@ def get_student_planner(student_id: str, user: AuthenticatedUser = Depends(get_c
         raise HTTPException(status_code=404, detail="No planner generated yet")
     live_content = apply_live_date_statuses(row["content"] or {})
     live_content = _hydrate_item_states(live_content, student_id)
-    return {**row, "id": str(row["id"]), "student_id": str(row["student_id"]), "content": live_content}
+    review_summary = _compute_review_summary(live_content)
+    return {
+        **row,
+        "id": str(row["id"]),
+        "student_id": str(row["student_id"]),
+        "content": live_content,
+        "review_summary": review_summary,
+    }
 
 
 @router.post("/generate")
@@ -248,13 +289,33 @@ def update_pathway_decisions(
 @router.patch("/approve")
 def approve_student_planner(
     student_id: str,
+    body: PlannerApproveBody | None = None,
     user: AuthenticatedUser = Depends(get_current_user),
 ):
     # Only assigned counsellor or admin can record parental approval; students CANNOT self-approve
     if user.role == "student":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot approve their own planner")
     _assert_student_access(user, student_id)
+    ack = bool(body.acknowledge_unverified) if body else False
     with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT id, content FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1",
+            (student_id,),
+        )
+        existing = cur.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="No planner found")
+        summary = _compute_review_summary(existing["content"] or {})
+        if (summary["unverified_count"] > 0 or summary["unknown_eligibility_count"] > 0) and not ack:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Cannot approve without acknowledging review counts: "
+                    f"{summary['unverified_count']} unverified/auto-checked item(s), "
+                    f"{summary['unknown_eligibility_count']} unknown-eligibility item(s). "
+                    f"Pass acknowledge_unverified=true after reviewing."
+                ),
+            )
         cur.execute(
             """
             UPDATE pb_planners
@@ -262,24 +323,71 @@ def approve_student_planner(
                 approved_by = %s,
                 approved_at = now(),
                 updated_at = now()
-            WHERE id = (SELECT id FROM pb_planners WHERE student_id = %s ORDER BY created_at DESC LIMIT 1)
+            WHERE id = %s
             RETURNING id, status, approved_by, approved_at
             """,
-            (user.id, student_id),
+            (user.id, existing["id"]),
         )
         row = cur.fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="No planner found")
-    return row
+    return {**row, "review_summary": summary}
 
 
 @admin_catalog_router.get("")
-def admin_list_catalog(user: AuthenticatedUser = Depends(get_current_user)):
+def admin_list_catalog(
+    status_filter: str | None = Query(default=None, alias="status"),
+    user: AuthenticatedUser = Depends(get_current_user),
+):
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
     with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT * FROM pb_opportunity_catalog ORDER BY kind, name")
+        if status_filter == "review_queue":
+            cur.execute(
+                """
+                SELECT * FROM pb_opportunity_catalog
+                WHERE verification_status IN ('auto_checked', 'partially_confirmed', 'unverified', 'watchlist')
+                ORDER BY updated_at DESC, kind, name
+                """
+            )
+        elif status_filter:
+            cur.execute(
+                "SELECT * FROM pb_opportunity_catalog WHERE verification_status = %s ORDER BY updated_at DESC, kind, name",
+                (status_filter,),
+            )
+        else:
+            cur.execute("SELECT * FROM pb_opportunity_catalog ORDER BY updated_at DESC, kind, name")
         return cur.fetchall()
+
+
+@admin_catalog_router.post("/{catalog_id}/review")
+def admin_review_catalog_item(
+    catalog_id: str,
+    body: CatalogReviewAction,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    if body.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="action must be 'approve' or 'reject'")
+    new_status = "verified" if body.action == "approve" else "rejected"
+    default_note = "Admin approved after manual source check." if body.action == "approve" else "Admin rejected during catalog review."
+    with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            UPDATE pb_opportunity_catalog
+            SET verification_status = %s,
+                verification_note = %s,
+                reviewed_by = %s,
+                reviewed_at = now(),
+                updated_at = now()
+            WHERE id = %s
+            RETURNING *
+            """,
+            (new_status, body.note or default_note, user.id, catalog_id),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Catalog item not found")
+    return row
 
 
 @admin_catalog_router.patch("/{catalog_id}")

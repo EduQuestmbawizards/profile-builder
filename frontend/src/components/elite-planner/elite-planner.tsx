@@ -372,7 +372,7 @@ export function ElitePlanner({
                 </thead>
                 <tbody>
                   {c.enrichment
-                    .filter((item) => item.verification_status !== "watchlist")
+                    .filter((item) => item.verification_status !== "watchlist" && item.eligibility_status !== "unknown" && item.verification_status !== "rejected")
                     .map((item, i) => (
                     <tr key={item.catalog_id} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
                       <td className="p-3 border-b border-[#e2e8f0] font-semibold">{item.name}</td>
@@ -406,17 +406,18 @@ export function ElitePlanner({
                 </tbody>
               </table>
             </div>
-            {c.enrichment.some((item) => item.verification_status === "watchlist") && (
+            {c.enrichment.some((item) => item.verification_status === "watchlist" || item.eligibility_status === "unknown") && (
               <div className="mt-4 rounded-[12px] border border-amber-200 bg-amber-50/70 p-4">
                 <h3 className="font-heading text-sm font-bold text-amber-900 mb-2">
-                  Verification Pending — Watchlist (Official Page Not Confirmed)
+                  Verification Pending — Watchlist (Official Page or Eligibility Not Confirmed)
                 </h3>
                 <ul className="space-y-1 text-[13px] text-amber-950 list-disc pl-5">
                   {c.enrichment
-                    .filter((item) => item.verification_status === "watchlist")
+                    .filter((item) => item.verification_status === "watchlist" || item.eligibility_status === "unknown")
                     .map((item) => (
                       <li key={item.catalog_id}>
                         <span className="font-semibold">{item.name}</span>
+                        {item.eligibility_status === "unknown" ? " (Eligibility unknown)" : ""}
                         {item.verification_note ? ` — ${item.verification_note}` : ""}
                       </li>
                     ))}
@@ -446,7 +447,7 @@ export function ElitePlanner({
                 </thead>
                 <tbody>
                   {c.summer
-                    .filter((item) => item.verification_status !== "watchlist")
+                    .filter((item) => item.verification_status !== "watchlist" && item.eligibility_status !== "unknown" && item.verification_status !== "rejected")
                     .map((item, i) => (
                     <tr key={item.catalog_id} className={i % 2 === 1 ? "bg-[#f8fafc]" : "bg-white"}>
                       <td className="p-3 border-b border-[#e2e8f0]">
@@ -492,17 +493,18 @@ export function ElitePlanner({
                 </tbody>
               </table>
             </div>
-            {c.summer.some((item) => item.verification_status === "watchlist") && (
+            {c.summer.some((item) => item.verification_status === "watchlist" || item.eligibility_status === "unknown") && (
               <div className="mb-6 rounded-[12px] border border-amber-200 bg-amber-50/70 p-4">
                 <h3 className="font-heading text-sm font-bold text-amber-900 mb-2">
-                  Verification Pending — Watchlist (Official Page Not Confirmed)
+                  Verification Pending — Watchlist (Official Page or Eligibility Not Confirmed)
                 </h3>
                 <ul className="space-y-1 text-[13px] text-amber-950 list-disc pl-5">
                   {c.summer
-                    .filter((item) => item.verification_status === "watchlist")
+                    .filter((item) => item.verification_status === "watchlist" || item.eligibility_status === "unknown")
                     .map((item) => (
                       <li key={item.catalog_id}>
                         <span className="font-semibold">{item.name}</span>
+                        {item.eligibility_status === "unknown" ? " (Eligibility unknown)" : ""}
                         {item.verification_note ? ` — ${item.verification_note}` : ""}
                       </li>
                     ))}
