@@ -13,12 +13,14 @@ export function CustomTabsSection({
   customTabs,
   onPlannerUpdated,
   onSearchMoreBuiltin,
+  showTabCards = false,
 }: {
   token: string;
   studentId: string;
   customTabs: CustomTab[];
   onPlannerUpdated: (updated: PlannerRecord) => void;
   onSearchMoreBuiltin?: (tab: "competitions" | "enrichment" | "summer") => void;
+  showTabCards?: boolean;
 }) {
   const [openAdd, setOpenAdd] = useState(false);
   const [topic, setTopic] = useState("");
@@ -136,7 +138,7 @@ export function CustomTabsSection({
         </div>
       )}
 
-      {customTabs.map((tab) => {
+      {showTabCards && customTabs.map((tab) => {
         const eligibleItems = (tab.items || []).filter((i) => i.eligibility_status !== "unknown");
         const checkEligItems = (tab.items || []).filter((i) => i.eligibility_status === "unknown");
         const cp = tab.checkpoint;
