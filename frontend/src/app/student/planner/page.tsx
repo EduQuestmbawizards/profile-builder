@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertCircle, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { AlertCircle, Download, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { api, getDestinationForUser, UserMe } from "@/lib/api";
 import { ElitePlanner } from "@/components/elite-planner/elite-planner";
@@ -188,8 +188,39 @@ export default function StudentPlannerPage() {
     );
   }
 
+  async function handleDownloadPdf() {
+    if (!token || !user) return;
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/students/${user.id}/planner/pdf`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(`PDF export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "eduquest-elite-planner.pdf";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "PDF export failed");
+    }
+  }
+
   return (
     <div className="relative">
+      <div className="no-print flex flex-wrap items-center justify-end gap-2 bg-[#0f172a] px-4 py-2 text-xs text-slate-200 border-b border-slate-800">
+        <Link href="/student/onboarding" className="hover:text-white underline-offset-2 hover:underline mr-auto">
+          Edit Onboarding
+        </Link>
+        <Link href="/student/roadmap" className="hover:text-white px-2">Roadmap</Link>
+        <Link href="/student/cds" className="hover:text-white px-2">College Data</Link>
+        <Link href="/student/report" className="hover:text-white px-2">A4 Report</Link>
+        <Button size="sm" variant="outline" className="h-7 text-xs bg-white/10 text-white border-white/20 hover:bg-white/20" onClick={handleDownloadPdf}>
+          <Download className="h-3.5 w-3.5" /> Download 7-Tab PDF
+        </Button>
+      </div>
       {error && (
         <div className="no-print sticky top-0 z-50 flex items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
           <span>{error}</span>
