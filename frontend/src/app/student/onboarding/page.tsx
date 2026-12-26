@@ -461,6 +461,24 @@ export default function StudentOnboardingPage() {
                     placeholder="e.g. Computer Science, Biomedical Engineering"
                   />
                 </div>
+                {(() => {
+                  const g = primaryGoal.toLowerCase();
+                  const m = targetMajor.toLowerCase();
+                  const domains: Record<string, string[]> = {
+                    medicine: ["medicine", "doctor", "mbbs", "pre-med", "physician", "surgeon"],
+                    tech: ["computer science", "software", "ai", "robotics", "data science", "coding"],
+                    finance: ["finance", "investment", "banking", "accounting", "actuarial"],
+                    law: ["law", "lawyer", "attorney", "legal"],
+                  };
+                  const gDom = Object.entries(domains).filter(([, kws]) => kws.some((k) => g.includes(k))).map(([d]) => d);
+                  const mDom = Object.entries(domains).filter(([, kws]) => kws.some((k) => m.includes(k))).map(([d]) => d);
+                  const conflict = gDom.length > 0 && mDom.length > 0 && !gDom.some((d) => mDom.includes(d));
+                  return conflict ? (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <strong>Warning:</strong> Your career goal ({gDom.join("/")}) and target major ({mDom.join("/")}) appear to point to different fields. Please confirm this is intentional before generating your planner.
+                    </div>
+                  ) : null;
+                })()}
               </div>
             )}
 
@@ -511,6 +529,22 @@ export default function StudentOnboardingPage() {
                       onChange={(e) => setExpectedGradYear(e.target.value)}
                       placeholder="e.g. 2028"
                     />
+                    {(() => {
+                      const match = className.match(/\b(9|10|11|12)\b/);
+                      const entered = Number(expectedGradYear.trim());
+                      if (!match || !expectedGradYear.trim() || !Number.isFinite(entered)) return null;
+                      const gradeNum = Number(match[1]);
+                      const now = new Date();
+                      const expected = now.getFullYear() + (13 - gradeNum);
+                      if (Math.abs(entered - expected) >= 1) {
+                        return (
+                          <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+                            Mismatch: Class {gradeNum} normally graduates around <strong>{expected}</strong>, not <strong>{entered}</strong>. Wrong graduation year can exclude eligible programmes.
+                          </p>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-sm font-medium text-slate-700">Summer Availability</label>

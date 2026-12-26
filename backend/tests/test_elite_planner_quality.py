@@ -231,3 +231,20 @@ def test_closed_item_flagged_and_ranked_last():
     )
     assert closed.is_closed is True
     assert "closed" in closed.deadline_text.lower()
+
+
+def test_dynamic_pathways_differ_for_finance_medicine_design_and_cs():
+    fin = pg.choose_pathway_pair({"goals": {"target_major": "Finance"}})
+    med = pg.choose_pathway_pair({"goals": {"target_major": "Medicine"}})
+    des = pg.choose_pathway_pair({"goals": {"target_major": "UX Design"}})
+    cs = pg.choose_pathway_pair({"goals": {"target_major": "Computer Science"}})
+
+    assert (fin[0], fin[1]) == ("Financial Modelling", "Investment Research")
+    assert (med[0], med[1]) == ("Clinical & Public Health Research", "Biomedical & Health Analytics")
+    assert (des[0], des[1]) == ("Visual & UX Design Portfolio", "Human-Centred & Product Design")
+    assert (cs[0], cs[1]) == ("Advanced Data Science", "Advanced AI/ML")
+    assert len({fin[:2], med[:2], des[:2], cs[:2]}) == 4
+    # Platforms match the field (not always Aptech Learning)
+    assert all(p["platform"] != "Aptech Learning" for p in fin[2])
+    assert all(p["platform"] != "Aptech Learning" for p in med[2])
+    assert all(p["platform"] != "Aptech Learning" for p in des[2])

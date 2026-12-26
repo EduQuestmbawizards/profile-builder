@@ -165,7 +165,14 @@ export function ElitePlanner({
         <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-3 py-1 sm:px-4">
           {TABS.map(({ key, label, icon: Icon }) => {
             const active = activeTab === key;
-            const displayLabel = key === "summer" ? `4. Summer ${c.opportunity_year} & Scorecard` : label;
+            const displayLabel =
+              key === "summer"
+                ? `4. Summer ${c.opportunity_year} & Scorecard`
+                : key === "data"
+                ? `5. ${c.data_science.title || "Pathway 1"}`
+                : key === "ai"
+                ? `6. ${c.ai_ml.title || "Pathway 2"}`
+                : label;
             return (
               <button
                 key={key}
@@ -265,6 +272,24 @@ export function ElitePlanner({
             {c.competitions.audit_note && (
               <p className="mb-4 text-[13px] text-[#64748b]">{c.competitions.audit_note}</p>
             )}
+            {Object.keys(c.competitions.groups).length === 0 && (
+              <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                <div className="font-bold">
+                  {c.research_checkpoints?.competition?.status === "paused"
+                    ? "Research paused — Competitions"
+                    : "No competitions returned yet"}
+                </div>
+                <div>
+                  {c.research_checkpoints?.competition?.paused_reason ||
+                    "No competition records were returned. A provider error or empty search may have occurred."}
+                </div>
+                {(c.research_checkpoints?.competition?.queries_tried?.length || 0) > 0 && (
+                  <div className="text-[11px] text-amber-900">
+                    Searched: {c.research_checkpoints!.competition!.queries_tried.join(" | ")}
+                  </div>
+                )}
+              </div>
+            )}
             {Object.entries(c.competitions.groups).map(([groupTitle, items]) => (
               <div key={groupTitle} className="mb-6">
                 <h3 className="font-heading text-lg font-bold text-[#0D7377] mb-2">{groupTitle}</h3>
@@ -358,6 +383,24 @@ export function ElitePlanner({
         {/* TAB 3: Academic Enrichment */}
         <section className={activeTab === "enrichment" ? "block" : "hidden print:block"}>
           <Panel title="Academic Enrichment" status={planner.status}>
+            {c.enrichment.length === 0 && (
+              <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                <div className="font-bold">
+                  {c.research_checkpoints?.enrichment?.status === "paused"
+                    ? "Research paused — Academic Enrichment"
+                    : "No academic enrichment or course records returned yet"}
+                </div>
+                <div>
+                  {c.research_checkpoints?.enrichment?.paused_reason ||
+                    "No records were returned for this category. Click 'Search more' or retry shortly."}
+                </div>
+                {(c.research_checkpoints?.enrichment?.queries_tried?.length || 0) > 0 && (
+                  <div className="text-[11px] text-amber-900">
+                    Searched: {c.research_checkpoints!.enrichment!.queries_tried.join(" | ")}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="overflow-x-auto rounded-lg border border-[#e2e8f0]">
               <table className="w-full border-collapse text-left text-[13px]">
                 <thead>
@@ -447,6 +490,24 @@ export function ElitePlanner({
         {/* TAB 4: Summer & Scorecard */}
         <section className={activeTab === "summer" ? "block" : "hidden print:block"}>
           <Panel title={`Summer ${c.opportunity_year} & Scorecard`} status={planner.status}>
+            {c.summer.length === 0 && (
+              <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                <div className="font-bold">
+                  {c.research_checkpoints?.summer?.status === "paused"
+                    ? "Research paused — Summer Programmes"
+                    : "No summer programme records returned yet"}
+                </div>
+                <div>
+                  {c.research_checkpoints?.summer?.paused_reason ||
+                    "No records were returned for this category. Click 'Search more' or retry shortly."}
+                </div>
+                {(c.research_checkpoints?.summer?.queries_tried?.length || 0) > 0 && (
+                  <div className="text-[11px] text-amber-900">
+                    Searched: {c.research_checkpoints!.summer!.queries_tried.join(" | ")}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="overflow-x-auto rounded-lg border border-[#e2e8f0] mb-6">
               <table className="w-full border-collapse text-left text-[13px]">
                 <thead>
@@ -803,8 +864,8 @@ export function ElitePlanner({
                 <thead>
                   <tr className="bg-[#e2e8f0] text-[#1B365D]">
                     <th className="p-3 font-bold">Dimension</th>
-                    <th className="p-3 font-bold">Advanced Data Science</th>
-                    <th className="p-3 font-bold">Advanced AI/ML</th>
+                    <th className="p-3 font-bold">{c.data_science.title || "Pathway 1"}</th>
+                    <th className="p-3 font-bold">{c.ai_ml.title || "Pathway 2"}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -869,7 +930,8 @@ export function ElitePlanner({
       </main>
 
       <footer className="bg-[#0f172a] px-6 py-5 text-xs text-slate-300">
-        EduQuest Elite Planner — {c.student_first_name} • {c.roadmap_title} • Last verification: {c.last_verified_at || "Pending"}
+        EduQuest Elite Planner — {c.student_first_name} • {c.roadmap_title}
+        {c.last_verified_at ? ` • Last verification: ${c.last_verified_at}` : ""}
       </footer>
     </div>
   );

@@ -86,7 +86,87 @@ class _PlannerState(TypedDict, total=False):
     tracker: list[TrackerRow]
     clusters: list[str]
     clashes: list[str]
+    research_checkpoints: dict[str, Any]
     content: PlannerContent
+
+
+def choose_pathway_pair(profile: dict[str, Any]) -> tuple[str, str, list[dict[str, str]]]:
+    """Deterministically select two dynamic pathway tab names and relevant platforms from the student's profile.
+    Target major is the primary driver; never invents interests from blank fields.
+    Uses Data Science / AI/ML ONLY when the profile supports it.
+    """
+    goals = profile.get("goals") if isinstance(profile.get("goals"), dict) else {}
+    primary = str(goals.get("target_major") or goals.get("intended_major") or goals.get("field") or "").strip()
+    secondary = " ".join(
+        str(x).strip()
+        for x in [
+            goals.get("primary_goal") or "",
+            goals.get("favourite_subjects") or "",
+            profile.get("interests") or "",
+            profile.get("hobbies") or "",
+        ]
+        if str(x).strip()
+    )
+    blob = f"{primary} {secondary}".lower()
+    if any(k in blob for k in ("finance", "investment", "banking", "accounting", "actuarial", "economics", "business")):
+        return (
+            "Financial Modelling",
+            "Investment Research",
+            [
+                {"platform": "Corporate Finance Institute", "role": "Excel & financial modelling foundations"},
+                {"platform": "Coursera", "role": "Corporate finance & valuation courses"},
+                {"platform": "edX", "role": "Macroeconomics & markets coursework"},
+            ],
+        )
+    if any(k in blob for k in ("medicine", "doctor", "mbbs", "pre-med", "biology", "biomedical", "public health")):
+        return (
+            "Clinical & Public Health Research",
+            "Biomedical & Health Analytics",
+            [
+                {"platform": "Coursera", "role": "Epidemiology & public health specializations"},
+                {"platform": "edX", "role": "Molecular biology & clinical research basics"},
+                {"platform": "PubMed", "role": "Peer-reviewed literature review"},
+            ],
+        )
+    if any(k in blob for k in ("design", "architecture", "ux", "ui", "graphic", "fashion", "fine art", "visual art")):
+        return (
+            "Visual & UX Design Portfolio",
+            "Human-Centred & Product Design",
+            [
+                {"platform": "Figma Learn", "role": "Prototyping & UI systems"},
+                {"platform": "Interaction Design Foundation", "role": "Human-centred design principles"},
+                {"platform": "Coursera", "role": "Design thinking & portfolio capstone"},
+            ],
+        )
+    if any(k in blob for k in ("law", "legal", "political", "international relations", "policy", "debate", "mun")):
+        return (
+            "Policy Research & Advocacy",
+            "Legal Reasoning & Debate",
+            [
+                {"platform": "Coursera", "role": "Public policy & constitutional law intros"},
+                {"platform": "edX", "role": "International relations & ethics"},
+                {"platform": "SSRN", "role": "Working papers & policy briefs"},
+            ],
+        )
+    if any(k in blob for k in ("computer science", "software", "data science", "artificial intelligence", "machine learning", "ai/ml", "coding", "robotics")):
+        return (
+            "Advanced Data Science",
+            "Advanced AI/ML",
+            [
+                {"platform": "Aptech Learning", "role": "Structured classroom foundation"},
+                {"platform": "Coursera", "role": "Data science & ML specializations"},
+                {"platform": "Kaggle", "role": "Datasets & reproducible notebooks"},
+            ],
+        )
+    label = primary or "Interdisciplinary"
+    return (
+        f"{label} Foundations",
+        f"Applied {label} Research",
+        [
+            {"platform": "Coursera", "role": "Foundational university courses"},
+            {"platform": "edX", "role": "Guided academic modules"},
+        ],
+    )
 
 
 def _derive_student_fields(profile: dict[str, Any]) -> set[str]:
@@ -986,7 +1066,9 @@ def run_planner_pipeline(
             "(target major, goals, subjects, hobbies, sports, activities, leadership, achievements, countries, budget): "
             "{strengths: [{category, bullets[], is_empty, suggestion}] (exact 4 categories: "
             "Academic Foundation; Communication & Intellectual Expression; Sports & Personal Discipline; "
-            "Leadership, Collaboration & Service — NEVER invent medals/ranks/activities; mark empty ones is_empty=true with suggestion), "
+            "Leadership, Collaboration & Service — NEVER invent medals/ranks/activities; mark empty ones is_empty=true with suggestion. "
+            "STRICT GROUNDING: NEVER over-infer skills, proficiency, or 'self-taught aptitude' from a bare interest keyword "
+            "such as 'Development' — state only what the student explicitly entered), "
             "gap_intro, gaps: [{number, title, body}] (4 cards), "
             "strategic_opportunity: {formula, spike_title, takeaway_quote, closing}}.",
             {"profile": state["sanitized"], "target_field": state["target_field"]},
@@ -1069,10 +1151,24 @@ def run_planner_pipeline(
             "summer": summers,
         }
         seen_names_all = {x.name.lower() for arr in bucket_by_kind.values() for x in arr}
+        checkpoints: dict[str, Any] = {}
 
         for kind in ("competition", "enrichment", "summer"):
             bucket = bucket_by_kind[kind]
+            cp_status = "done" if len(bucket) >= 8 else "partial"
+            cp_reason: str | None = None
+            excluded_count = 0
+            wrong_field_count = 0
+            queries_tried: list[str] = []
             if len(bucket) >= _TARGETS[kind]:
+                checkpoints[kind] = {
+                    "category": kind,
+                    "status": "done",
+                    "tier_reached": 1,
+                    "queries_tried": [],
+                    "items_count": len(bucket),
+                    "paused_reason": None,
+                }
                 continue
             if on_step:
                 on_step(f"Researching {kind} opportunities for {state['target_field']}")
@@ -1088,11 +1184,18 @@ def run_planner_pipeline(
             except Exception as exc:
                 logger.warning("Gap research failed for %s: %s", kind, exc)
                 found = []
+                msg = str(exc)
+                cp_status = "paused"
+                cp_reason = (
+                    f"Research paused due to LLM/provider error: {msg}. "
+                    "Your partial results are saved — click 'Search more' or retry shortly."
+                )
             for cand in found:
                 nm_low = str(cand.get("name") or "").strip().lower()
                 if not nm_low or nm_low in seen_names_all:
                     continue
                 if not is_finance_field and any(fk in f"{nm_low} {str(cand.get('category') or '').lower()}" for fk in _FINANCE_KEYWORDS):
+                    wrong_field_count += 1
                     continue
 
                 official_text = str(cand.pop("_official_text", "") or "")
@@ -1118,6 +1221,7 @@ def run_planner_pipeline(
                     today=ref_today,
                 )
                 if el_status == "excluded":
+                    excluded_count += 1
                     logger.info("Excluded %s: %s", cand.get("name"), el_reason)
                     continue
 
@@ -1200,10 +1304,36 @@ def run_planner_pipeline(
                         )
                     )
                     seen_names_all.add(nm_low)
+            if cp_status != "paused":
+                if len(bucket) >= 8:
+                    cp_status = "done"
+                elif len(bucket) == 0 and (excluded_count or wrong_field_count):
+                    cp_status = "partial"
+                    cp_reason = (
+                        f"Filtered out {excluded_count} ineligible and {wrong_field_count} off-field candidate(s) "
+                        f"for {state['target_field']} (grad year: {grad_year or 'unknown'})."
+                    )
+                elif len(bucket) == 0:
+                    cp_status = "partial"
+                    cp_reason = (
+                        f"Search returned no usable items for {state['target_field']}. "
+                        "Click 'Search more' or retry shortly."
+                    )
+                else:
+                    cp_status = "partial"
+            checkpoints[kind] = {
+                "category": kind,
+                "status": cp_status,
+                "tier_reached": 1,
+                "queries_tried": queries_tried or [f"high school {state['target_field']} {kind} {state['opportunity_year']}"],
+                "items_count": len(bucket),
+                "paused_reason": cp_reason,
+            }
         return {
             "matched_competitions": comps,
             "matched_enrichment": enrich,
             "matched_summer": summers,
+            "research_checkpoints": checkpoints,
         }
 
     def verify_node(state: _PlannerState) -> dict[str, Any]:
@@ -1233,10 +1363,15 @@ def run_planner_pipeline(
                     "flagship": FlagshipTab.model_validate(existing_content["flagship"]),
                 }
         if on_step:
-            on_step("Generating Data Science, AI/ML & Flagship pathways")
-        platforms = [p.model_dump() for p in _load_platforms(conn)]
+            on_step("Generating tailored pathway tabs")
+        p1_title, p2_title, matched_platforms = choose_pathway_pair(state["raw_profile"])
+        platforms = matched_platforms or [p.model_dump() for p in _load_platforms(conn)]
         prompt = (
-            "Build Tabs 5, 6, and 7 strictly tailored to target_field (e.g., medicine, law, CS, finance). "
+            f"Build Tabs 5, 6, and 7 strictly tailored to target_field='{state['target_field']}'. "
+            f"Tab 5 MUST be titled '{p1_title}' (stored in JSON key 'data_science'). "
+            f"Tab 6 MUST be titled '{p2_title}' (stored in JSON key 'ai_ml'). "
+            "Do NOT write about Data Science or AI/ML unless the chosen pathway titles are Data Science / AI/ML. "
+            "NEVER treat a blank field as an interest or strength. "
             "Return a SINGLE JSON OBJECT with EXACTLY these keys and types:\n"
             '{"data_science": {"title": str, "why_builds_profile": [str], "progression_flow": [str], '
             '"future_facing_bullets": [str] (8-10 items), "weak_statement": str, "strong_statement": str, '
@@ -1333,16 +1468,28 @@ def run_planner_pipeline(
             if not it.is_closed and it.verification_status != "rejected"
         ]
         tf = state["target_field"]
+        import re as _re
+        tf_clean = _re.sub(r"\s+", " ", _re.sub(r"\b(profile|roadmap)\b", "", tf, flags=_re.I)).strip() or "Personalized"
+        total_items = (
+            sum(len(v) for v in groups.values())
+            + len(active_enrichment)
+            + len(active_summer)
+        )
+        audit_note = (
+            f"Catalog checked against stored verification dates ({ref_today.isoformat()}). Historical or unverified entries are not confirmed upcoming deadlines."
+            if total_items > 0
+            else "No opportunity rows were checked or returned in this run. Check each tab's status message and retry."
+        )
         content = PlannerContent(
             student_first_name=state["student_first_name"],
             student_class=str(raw_profile.get("class") or raw_profile.get("class_name") or "High School"),
             expected_graduation_year=grad_year,
-            roadmap_title=f"{tf} Profile Roadmap",
+            roadmap_title=f"{tf_clean} Profile Roadmap",
             opportunity_year=state["opportunity_year"],
-            pathway_formula=f"{tf} + Quantitative Analysis + Real-World Impact",
+            pathway_formula=f"{tf_clean} + Quantitative Analysis + Real-World Impact",
             overview=state["overview"],
             competitions=CompetitionsTab(
-                audit_note=f"Catalog checked against stored verification dates ({ref_today.isoformat()}). Historical or unverified entries are not confirmed upcoming deadlines.",
+                audit_note=audit_note,
                 groups=groups,
                 tracker=state.get("tracker", []),
                 deadline_clusters=state.get("clusters", []),
@@ -1351,10 +1498,11 @@ def run_planner_pipeline(
             enrichment=active_enrichment,
             summer=active_summer,
             summer_timeline=[],
+            research_checkpoints=state.get("research_checkpoints", {}),
             data_science=state["data_science"],
             ai_ml=state["ai_ml"],
             flagship=state["flagship"],
-            last_verified_at=ref_today.isoformat(),
+            last_verified_at=ref_today.isoformat() if total_items > 0 else None,
         )
         return {"content": content}
 

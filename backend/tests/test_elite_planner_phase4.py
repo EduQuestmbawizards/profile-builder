@@ -280,8 +280,9 @@ def test_seeded_catalog_has_no_admin_less_verified_rows_and_onboarding_and_plann
         "2. Competitions",
         "3. Academic Enrichment",
         "4. Summer 2027",
-        "5. Advanced Data Science",
-        "6. Advanced AI/ML",
+        "5. DS",
+        "6. AI",
         "7. Flagship Project",
     ):
         assert tab_heading in html_out
+    assert "Last verification:" not in html_out

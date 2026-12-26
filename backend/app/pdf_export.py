@@ -612,13 +612,13 @@ def build_planner_html(planner_row: dict[str, Any]) -> str:
   <section><h2>3. Academic Enrichment</h2>{enr_html}</section>
   <section class="page-break"><h2>4. Summer {year} &amp; Scorecard</h2>{sum_html}</section>
 
-  <section class="page-break"><h2>5. Advanced Data Science &mdash; {_esc(ds.get('title'))}</h2>
+  <section class="page-break"><h2>5. {_esc(ds.get('title') or 'Pathway 1')}</h2>
     <div class="callout"><strong>Strong statement:</strong> {_esc(ds.get('strong_statement'))}</div>
     <ul>{''.join(f'<li>{_esc(b)}</li>' for b in (ds.get('future_facing_bullets') or []))}</ul>
     <p><em>{_esc(ds.get('narrative_quote'))}</em></p>
   </section>
 
-  <section><h2>6. Advanced AI/ML &mdash; {_esc(ai.get('title'))}</h2>
+  <section><h2>6. {_esc(ai.get('title') or 'Pathway 2')}</h2>
     <div class="callout"><strong>Strong framing:</strong> {_esc(ai.get('strong_framing'))}</div>
     <ul>{''.join(f'<li>{_esc(b)}</li>' for b in (ai.get('application_bullets') or []))}</ul>
     <p><em>{_esc(ai.get('narrative_quote'))}</em></p>
@@ -640,7 +640,7 @@ def build_planner_html(planner_row: dict[str, Any]) -> str:
       for t in (c.get("custom_tabs") or [])
       if isinstance(t, dict)
   )}
-  <footer>EduQuest Elite Planner &mdash; {name} &bull; Last verification: {_esc(c.get('last_verified_at') or '')}</footer>
+  <footer>EduQuest Elite Planner &mdash; {name}{f" &bull; Last verification: {_esc(c.get('last_verified_at'))}" if c.get('last_verified_at') else ""}</footer>
 </body></html>"""
 
 
