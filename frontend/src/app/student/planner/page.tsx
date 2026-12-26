@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AlertCircle, Download, Loader2, Pencil, RefreshCw, Sparkles, X } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
-import { api, getDestinationForUser, UserMe } from "@/lib/api";
+import { api, getDestinationForUser, studentApi, UserMe } from "@/lib/api";
 import { ElitePlanner } from "@/components/elite-planner/elite-planner";
 import { PlannerInlineEditor } from "@/components/elite-planner/planner-inline-editor";
 import { CustomTabsSection } from "@/components/elite-planner/custom-tabs-bar";
@@ -54,6 +54,12 @@ export default function StudentPlannerPage() {
         const me = await api.me(accessToken);
         if (me.role !== "student" || me.consent_status === "pending") {
           router.replace(getDestinationForUser(me));
+          return;
+        }
+        // New students MUST complete onboarding details before seeing/generating the planner
+        const prof = await studentApi.getProfile(accessToken, me.id);
+        if (!prof || !prof.is_complete) {
+          router.replace("/student/onboarding");
           return;
         }
         setUser(me);
