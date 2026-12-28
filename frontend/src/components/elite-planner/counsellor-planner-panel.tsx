@@ -203,7 +203,24 @@ export function CounsellorPlannerPanel({
         />
       )}
 
-      <ElitePlanner planner={planner} />
+      <ElitePlanner
+        planner={planner}
+        studentId={studentId}
+        authToken={token}
+        onSaveContent={async (nextContent) => {
+          const res = await fetch(`${API}/api/students/${studentId}/planner/content`, {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ content: nextContent }),
+          });
+          if (!res.ok) throw new Error(`Save failed (${res.status})`);
+          const updated = (await res.json()) as PlannerRecord & { review_summary?: ReviewSummary };
+          setPlanner(updated);
+        }}
+      />
       <CustomTabsSection
         token={token}
         studentId={studentId}

@@ -9,6 +9,8 @@ import {
   Flag,
   GraduationCap,
   LineChart,
+  MessageSquare,
+  Plus,
   Printer,
   Sun,
   Trophy,
@@ -20,6 +22,7 @@ import {
   PlannerRecord,
 } from "@/types/planner";
 import { DecisionSelect, FlowChain, FormulaBox, Panel, QuoteBox, SourceLinkBadge, StarRating } from "./shared";
+import { MessagesTab } from "./messages-tab";
 
 type TabKey =
   | "overview"
@@ -43,7 +46,10 @@ const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?
 
 export interface ElitePlannerProps {
   planner: PlannerRecord;
+  studentId?: string;
+  authToken?: string;
   reportLinkHref?: string;
+  onSaveContent?: (next: PlannerRecord["content"]) => Promise<void> | void;
   onUpdateItemDecision?: (catalogId: string, decision: DecisionValue) => void;
   onUpdateItemScores?: (
     catalogId: string,
@@ -60,7 +66,10 @@ export interface ElitePlannerProps {
 
 export function ElitePlanner({
   planner,
+  studentId,
+  authToken,
   reportLinkHref = "/student/report",
+  onSaveContent,
   onUpdateItemDecision,
   onUpdateItemScores,
   onUpdatePathwayDecision,
@@ -69,6 +78,165 @@ export function ElitePlanner({
   const [localDecisions, setLocalDecisions] = useState<Record<string, DecisionValue>>({});
   const [localScores, setLocalScores] = useState<Record<string, Record<string, number | null>>>({});
   const [localPathways, setLocalPathways] = useState<PathwayDecisions>(planner.pathway_decisions);
+  const [addingInTab, setAddingInTab] = useState<string | null>(null);
+  const [savingAdd, setSavingAdd] = useState(false);
+  const [addDraft, setAddDraft] = useState({
+    name: "",
+    category: "",
+    eligibility: "",
+    deadline_text: "",
+    source_url: "",
+    group: "Field Competitions",
+  });
+
+  async function submitInlineAdd(target: "competition" | "enrichment" | "summer" | string) {
+    if (!onSaveContent || !addDraft.name.trim()) return;
+    setSavingAdd(true);
+    try {
+      const kind: "competition" | "enrichment" | "summer" =
+        target === "enrichment" ? "enrichment" : target === "summer" ? "summer" : "competition";
+      const newItem: PlannerItemView = {
+        catalog_id: `manual-${kind}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        kind,
+        name: addDraft.name.trim(),
+        category:
+          addDraft.category.trim() ||
+          (target === "competition"
+            ? addDraft.group || "Field Competitions"
+            : target === "enrichment"
+            ? "Academic Enrichment"
+            : target === "summer"
+            ? "Summer Program"
+            : "General"),
+        eligibility: addDraft.eligibility.trim() || "Check official page",
+        eligibility_status: "unknown",
+        deadline_text: addDraft.deadline_text.trim() || "Check official page",
+        event_timeline: "Check official page",
+        programme_dates: "Check official page",
+        fees_text: "Check official page",
+        why_it_matters: "",
+        fit_note: "",
+        source_url: addDraft.source_url.trim() || null,
+        source_type: addDraft.source_url.trim() ? "third_party" : "none",
+        verification_status: "unverified",
+        verification_note: "Manually added",
+        confirmed_fields: [],
+        live_status: "unverified",
+        is_closed: false,
+        decision: "Pending Decision",
+      };
+      const next: PlannerRecord["content"] = JSON.parse(JSON.stringify(planner.content));
+      if (target === "competition") {
+        const gKey = addDraft.group.trim() || "Field Competitions";
+        next.competitions.groups[gKey] = [...(next.competitions.groups[gKey] || []), newItem];
+      } else if (target === "enrichment") {
+        next.enrichment = [...(next.enrichment || []), newItem];
+      } else if (target === "summer") {
+        next.summer = [...(next.summer || []), newItem];
+      } else {
+        next.custom_tabs = (next.custom_tabs || []).map((ct) =>
+          ct.id === target ? { ...ct, items: [...(ct.items || []), newItem] } : ct
+        );
+      }
+      await onSaveContent(next);
+      setAddingInTab(null);
+      setAddDraft({ name: "", category: "", eligibility: "", deadline_text: "", source_url: "", group: "Field Competitions" });
+    } finally {
+      setSavingAdd(false);
+    }
+  }
+
+  function renderInlineAdder(targetKey: string, label: string, showGroupSelect = false) {
+    if (!onSaveContent) return null;
+    if (addingInTab !== targetKey) {
+      return (
+        <div className="mb-4 flex justify-end no-print">
+          <button
+            type="button"
+            onClick={() => {
+              setAddingInTab(targetKey);
+              setAddDraft({
+                name: "",
+                category: "",
+                eligibility: "",
+                deadline_text: "",
+                source_url: "",
+                group: Object.keys(c.competitions.groups || {})[0] || "Field Competitions",
+              });
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D7377] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0f766e]"
+          >
+            <Plus className="h-3.5 w-3.5" /> {label}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div className="mb-4 rounded-xl border border-teal-200 bg-[#f0fdfa] p-4 space-y-3 no-print">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-[#1B365D]">{label}</span>
+          <button
+            type="button"
+            onClick={() => setAddingInTab(null)}
+            className="text-xs text-slate-600 hover:text-slate-900"
+          >
+            Cancel
+          </button>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <input
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            placeholder="Name *"
+            value={addDraft.name}
+            onChange={(e) => setAddDraft({ ...addDraft, name: e.target.value })}
+          />
+          {showGroupSelect ? (
+            <input
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              placeholder="Group (e.g. Field Competitions)"
+              value={addDraft.group}
+              onChange={(e) => setAddDraft({ ...addDraft, group: e.target.value })}
+            />
+          ) : (
+            <input
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              placeholder="Category"
+              value={addDraft.category}
+              onChange={(e) => setAddDraft({ ...addDraft, category: e.target.value })}
+            />
+          )}
+          <input
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            placeholder="Eligibility"
+            value={addDraft.eligibility}
+            onChange={(e) => setAddDraft({ ...addDraft, eligibility: e.target.value })}
+          />
+          <input
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            placeholder="Deadline (e.g. May 15, 2027)"
+            value={addDraft.deadline_text}
+            onChange={(e) => setAddDraft({ ...addDraft, deadline_text: e.target.value })}
+          />
+          <input
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:col-span-2"
+            placeholder="Official URL (optional)"
+            value={addDraft.source_url}
+            onChange={(e) => setAddDraft({ ...addDraft, source_url: e.target.value })}
+          />
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={savingAdd || !addDraft.name.trim()}
+            onClick={() => submitInlineAdd(targetKey)}
+            className="rounded-lg bg-[#1B365D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0f172a] disabled:opacity-50"
+          >
+            {savingAdd ? "Saving…" : "Save to this tab"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const c = planner.content;
   const totalCompetitions = useMemo(
@@ -214,6 +382,23 @@ export function ElitePlanner({
               </button>
             );
           })}
+          {studentId && authToken && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("messages");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-xs transition-colors ${
+                activeTab === "messages"
+                  ? "border-b-[3px] border-[#0D7377] bg-[#f0fdfa] font-bold text-[#0D7377]"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+              Messages
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
@@ -294,6 +479,7 @@ export function ElitePlanner({
             {c.competitions.audit_note && (
               <p className="mb-4 text-[13px] text-[#64748b]">{c.competitions.audit_note}</p>
             )}
+            {renderInlineAdder("competition", "Add Competition", true)}
             {Object.keys(c.competitions.groups).length === 0 && (
               <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
                 <div className="font-bold">
@@ -405,6 +591,7 @@ export function ElitePlanner({
         {/* TAB 3: Academic Enrichment */}
         <section className={activeTab === "enrichment" ? "block" : "hidden print:block"}>
           <Panel title="Academic Enrichment" status={planner.status}>
+            {renderInlineAdder("enrichment", "Add Enrichment Item")}
             {c.enrichment.length === 0 && (
               <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
                 <div className="font-bold">
@@ -512,6 +699,7 @@ export function ElitePlanner({
         {/* TAB 4: Summer & Scorecard */}
         <section className={activeTab === "summer" ? "block" : "hidden print:block"}>
           <Panel title={`Summer ${c.opportunity_year} & Scorecard`} status={planner.status}>
+            {renderInlineAdder("summer", "Add Summer Programme")}
             {c.summer.length === 0 && (
               <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
                 <div className="font-bold">
@@ -1108,6 +1296,7 @@ export function ElitePlanner({
         {(c.custom_tabs ?? []).map((ct) => (
           <section key={ct.id} className={activeTab === ct.id ? "block" : "hidden print:block"}>
             <Panel title={ct.title} status={planner.status}>
+              {renderInlineAdder(ct.id, `Add to ${ct.title}`)}
               {ct.checkpoint?.status === "paused" && ct.checkpoint.paused_reason && (
                 <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                   <strong>Research paused:</strong> {ct.checkpoint.paused_reason}
@@ -1183,6 +1372,15 @@ export function ElitePlanner({
             </Panel>
           </section>
         ))}
+
+        {/* MESSAGES TAB (Student <-> Administration with timestamps & attachments) */}
+        {studentId && authToken && (
+          <section className={activeTab === "messages" ? "block" : "hidden"}>
+            <Panel title="Messages — Student & Administration" status={planner.status}>
+              <MessagesTab studentId={studentId} token={authToken} />
+            </Panel>
+          </section>
+        )}
       </main>
 
       <footer className="bg-[#0f172a] px-6 py-5 text-xs text-slate-300">

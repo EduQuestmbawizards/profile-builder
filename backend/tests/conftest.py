@@ -32,6 +32,7 @@ MIGRATION_008_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations
 MIGRATION_009_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "009_pb_catalog_review.sql"
 MIGRATION_010_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "010_pb_custom_tabs_and_item_fields.sql"
 MIGRATION_011_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "011_pb_catalog_quotes.sql"
+MIGRATION_012_PATH = Path(__file__).resolve().parents[2] / "db" / "pb_migrations" / "012_pb_planner_messages.sql"
 
 
 def get_test_db_url() -> str:
@@ -168,6 +169,7 @@ def setup_local_supabase_db(db_url: str):
             cur.execute(MIGRATION_009_PATH.read_text(encoding="utf-8"))
             cur.execute(MIGRATION_010_PATH.read_text(encoding="utf-8"))
             cur.execute(MIGRATION_011_PATH.read_text(encoding="utf-8"))
+            cur.execute(MIGRATION_012_PATH.read_text(encoding="utf-8"))
     yield
     close_pool()
 

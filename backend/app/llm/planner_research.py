@@ -70,19 +70,20 @@ def record_monthly_api_usage(
         return
     mk = current_month_key(today)
     try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO pb_api_usage_monthly (month_key, provider, credits_used, calls_count, updated_at)
-                VALUES (%s, %s, %s, %s, now())
-                ON CONFLICT (month_key, provider)
-                DO UPDATE SET
-                  credits_used = pb_api_usage_monthly.credits_used + EXCLUDED.credits_used,
-                  calls_count = pb_api_usage_monthly.calls_count + EXCLUDED.calls_count,
-                  updated_at = now()
-                """,
-                (mk, provider, credits, calls),
-            )
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO pb_api_usage_monthly (month_key, provider, credits_used, calls_count, updated_at)
+                    VALUES (%s, %s, %s, %s, now())
+                    ON CONFLICT (month_key, provider)
+                    DO UPDATE SET
+                      credits_used = pb_api_usage_monthly.credits_used + EXCLUDED.credits_used,
+                      calls_count = pb_api_usage_monthly.calls_count + EXCLUDED.calls_count,
+                      updated_at = now()
+                    """,
+                    (mk, provider, credits, calls),
+                )
     except Exception as exc:
         logger.warning("Failed to record monthly %s usage: %s", provider, exc)
 

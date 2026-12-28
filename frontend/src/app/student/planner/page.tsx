@@ -292,6 +292,25 @@ export default function StudentPlannerPage() {
       )}
       <ElitePlanner
         planner={planner}
+        studentId={user?.id}
+        authToken={token || undefined}
+        onSaveContent={
+          token && user
+            ? async (nextContent) => {
+                const res = await fetch(`${API_BASE}/api/students/${user.id}/planner/content`, {
+                  method: "PATCH",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({ content: nextContent }),
+                });
+                if (!res.ok) throw new Error(`Save failed (${res.status})`);
+                const updated = (await res.json()) as PlannerRecord;
+                setPlanner(updated);
+              }
+            : undefined
+        }
         onUpdateItemDecision={handleUpdateDecision}
         onUpdateItemScores={handleUpdateScores}
         onUpdatePathwayDecision={handleUpdatePathway}

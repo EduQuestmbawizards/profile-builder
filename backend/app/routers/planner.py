@@ -4,8 +4,8 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -734,6 +734,160 @@ def approve_student_planner(
         )
         row = cur.fetchone()
     return {**row, "review_summary": summary}
+
+
+_ALLOWED_MSG_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".csv", ".doc", ".docx", ".xlsx"}
+_MAX_MSG_FILE_BYTES = 10 * 1024 * 1024  # 10 MB per attachment
+
+
+def _attachments_root():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "data" / "message_attachments"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _safe_filename(name: str) -> str:
+    import re
+    base = name.replace("\\", "/").split("/")[-1].strip() or "attachment"
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", base)
+    return base[:120]
+
+
+@router.get("/messages")
+def list_planner_messages(student_id: str, user: AuthenticatedUser = Depends(get_current_user)):
+    _assert_student_access(user, student_id)
+    import psycopg
+    try:
+        with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, student_id, sender_id, sender_name, sender_role, body, attachments, created_at
+                FROM pb_planner_messages
+                WHERE student_id = %s
+                ORDER BY created_at ASC
+                """,
+                (student_id,),
+            )
+            rows = cur.fetchall()
+    except psycopg.errors.UndefinedTable:
+        raise HTTPException(
+            status_code=503,
+            detail="Messages table is not set up yet. Please run db/pb_migrations/012_pb_planner_messages.sql in Supabase.",
+        )
+    return [
+        {
+            "id": str(r["id"]),
+            "student_id": str(r["student_id"]),
+            "sender_id": str(r["sender_id"]),
+            "sender_name": r["sender_name"],
+            "sender_role": r["sender_role"],
+            "body": r["body"],
+            "attachments": r["attachments"] or [],
+            "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/messages", status_code=201)
+async def post_planner_message(
+    student_id: str,
+    body: str = Form(default=""),
+    files: list[UploadFile] = File(default=[]),
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    _assert_student_access(user, student_id)
+    import uuid as _uuid
+    import psycopg
+    from pathlib import Path
+
+    clean_body = (body or "").strip()
+    valid_files = [f for f in (files or []) if f and (f.filename or "").strip()]
+    if not clean_body and not valid_files:
+        raise HTTPException(status_code=400, detail="Please enter a message or attach a file.")
+
+    saved_attachments: list[dict[str, Any]] = []
+    student_dir = _attachments_root() / str(student_id)
+    if valid_files:
+        student_dir.mkdir(parents=True, exist_ok=True)
+    for uf in valid_files:
+        orig_name = _safe_filename(uf.filename or "attachment")
+        ext = Path(orig_name).suffix.lower()
+        if ext not in _ALLOWED_MSG_EXTS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"File type '{ext or 'unknown'}' is not allowed. Allowed: {', '.join(sorted(_ALLOWED_MSG_EXTS))}",
+            )
+        data = await uf.read()
+        if len(data) > _MAX_MSG_FILE_BYTES:
+            raise HTTPException(status_code=422, detail=f"File '{orig_name}' exceeds 10 MB limit.")
+        att_id = str(_uuid.uuid4())
+        stored_name = f"{att_id}_{orig_name}"
+        (student_dir / stored_name).write_bytes(data)
+        saved_attachments.append(
+            {
+                "id": att_id,
+                "filename": orig_name,
+                "stored_name": stored_name,
+                "content_type": uf.content_type or "application/octet-stream",
+                "size_bytes": len(data),
+                "url": f"/api/students/{student_id}/planner/messages/attachments/{att_id}",
+            }
+        )
+
+    sender_name = "Administration" if user.role == "admin" else (user.name or user.email.split("@")[0])
+    try:
+        with get_pool().connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                INSERT INTO pb_planner_messages (student_id, sender_id, sender_name, sender_role, body, attachments)
+                VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+                RETURNING id, student_id, sender_id, sender_name, sender_role, body, attachments, created_at
+                """,
+                (student_id, user.id, sender_name, user.role, clean_body, json.dumps(saved_attachments)),
+            )
+            r = cur.fetchone()
+    except psycopg.errors.UndefinedTable:
+        raise HTTPException(
+            status_code=503,
+            detail="Messages table is not set up yet. Please run db/pb_migrations/012_pb_planner_messages.sql in Supabase.",
+        )
+
+    return {
+        "id": str(r["id"]),
+        "student_id": str(r["student_id"]),
+        "sender_id": str(r["sender_id"]),
+        "sender_name": r["sender_name"],
+        "sender_role": r["sender_role"],
+        "body": r["body"],
+        "attachments": r["attachments"] or [],
+        "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+    }
+
+
+@router.get("/messages/attachments/{att_id}")
+def download_message_attachment(
+    student_id: str,
+    att_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    _assert_student_access(user, student_id)
+    import uuid as _uuid
+    try:
+        _uuid.UUID(att_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid attachment id")
+
+    student_dir = _attachments_root() / str(student_id)
+    if not student_dir.exists():
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    matches = [p for p in student_dir.iterdir() if p.is_file() and p.name.startswith(f"{att_id}_")]
+    if not matches:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    target = matches[0]
+    display_name = target.name[len(att_id) + 1 :] or "attachment"
+    return FileResponse(path=str(target), filename=display_name)
 
 
 @admin_catalog_router.get("")
