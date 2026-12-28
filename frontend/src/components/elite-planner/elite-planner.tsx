@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Plus,
   Printer,
+  RefreshCw,
   Sun,
   Trophy,
 } from "lucide-react";
@@ -73,6 +74,7 @@ export function ElitePlanner({
   onUpdateItemDecision,
   onUpdateItemScores,
   onUpdatePathwayDecision,
+  onRetryTab,
 }: ElitePlannerProps) {
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [localDecisions, setLocalDecisions] = useState<Record<string, DecisionValue>>({});
@@ -146,28 +148,39 @@ export function ElitePlanner({
     }
   }
 
-  function renderInlineAdder(targetKey: string, label: string, showGroupSelect = false) {
-    if (!onSaveContent) return null;
+  function renderInlineAdder(targetKey: string, label: string, showGroupSelect = false, retryTabKey?: string) {
+    if (!onSaveContent && !(retryTabKey && onRetryTab)) return null;
     if (addingInTab !== targetKey) {
       return (
-        <div className="mb-4 flex justify-end no-print">
-          <button
-            type="button"
-            onClick={() => {
-              setAddingInTab(targetKey);
-              setAddDraft({
-                name: "",
-                category: "",
-                eligibility: "",
-                deadline_text: "",
-                source_url: "",
-                group: Object.keys(c.competitions.groups || {})[0] || "Field Competitions",
-              });
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D7377] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0f766e]"
-          >
-            <Plus className="h-3.5 w-3.5" /> {label}
-          </button>
+        <div className="mb-4 flex flex-wrap justify-end gap-2 no-print">
+          {retryTabKey && onRetryTab && (
+            <button
+              type="button"
+              onClick={() => onRetryTab(retryTabKey)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1B365D] hover:bg-slate-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Research this tab
+            </button>
+          )}
+          {onSaveContent && (
+            <button
+              type="button"
+              onClick={() => {
+                setAddingInTab(targetKey);
+                setAddDraft({
+                  name: "",
+                  category: "",
+                  eligibility: "",
+                  deadline_text: "",
+                  source_url: "",
+                  group: Object.keys(c.competitions.groups || {})[0] || "Field Competitions",
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D7377] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0f766e]"
+            >
+              <Plus className="h-3.5 w-3.5" /> {label}
+            </button>
+          )}
         </div>
       );
     }
@@ -479,7 +492,7 @@ export function ElitePlanner({
             {c.competitions.audit_note && (
               <p className="mb-4 text-[13px] text-[#64748b]">{c.competitions.audit_note}</p>
             )}
-            {renderInlineAdder("competition", "Add Competition", true)}
+            {renderInlineAdder("competition", "Add Competition", true, "competitions")}
             {Object.keys(c.competitions.groups).length === 0 && (
               <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
                 <div className="font-bold">
@@ -591,7 +604,7 @@ export function ElitePlanner({
         {/* TAB 3: Academic Enrichment */}
         <section className={activeTab === "enrichment" ? "block" : "hidden print:block"}>
           <Panel title="Academic Enrichment" status={planner.status}>
-            {renderInlineAdder("enrichment", "Add Enrichment Item")}
+            {renderInlineAdder("enrichment", "Add Enrichment Item", false, "enrichment")}
             {c.enrichment.length === 0 && (
               <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
                 <div className="font-bold">
@@ -699,7 +712,7 @@ export function ElitePlanner({
         {/* TAB 4: Summer & Scorecard */}
         <section className={activeTab === "summer" ? "block" : "hidden print:block"}>
           <Panel title={`Summer ${c.opportunity_year} & Scorecard`} status={planner.status}>
-            {renderInlineAdder("summer", "Add Summer Programme")}
+            {renderInlineAdder("summer", "Add Summer Programme", false, "summer")}
             {c.summer.length === 0 && (
               <div className="mb-4 rounded-[12px] border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
                 <div className="font-bold">
