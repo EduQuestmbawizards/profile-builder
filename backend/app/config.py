@@ -7,7 +7,7 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     frontend_url: str = "http://localhost:3000"
-    backend_cors_origins: str = "http://localhost:3000"
+    backend_cors_origins: str = "*"
 
     supabase_url: str = ""
     supabase_anon_key: str = ""
