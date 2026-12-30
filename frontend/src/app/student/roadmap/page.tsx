@@ -102,14 +102,31 @@ export default function StudentRoadmapPage() {
       ]}
     >
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Your Roadmap</h1>
-          <p className="text-sm text-slate-500">
-            Track deadlines, application steps, and your overall progress.
-          </p>
+        <div className="rounded-2xl bg-gradient-to-r from-[#0f172a] via-[#1B365D] to-[#0D7377] p-6 text-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-teal-200">
+                EduQuest Elite Planner • Action Tracker
+              </p>
+              <h1 className="font-heading text-2xl font-bold mt-1">Your Roadmap</h1>
+              <p className="text-sm text-slate-200 mt-1">
+                Track deadlines, application steps, and your overall progress.
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/10 px-4 py-2.5 text-right backdrop-blur-sm">
+              <div className="font-heading text-2xl font-bold text-teal-200">{pct}%</div>
+              <div className="text-[11px] text-slate-200">{doneCount} / {tasks.length} completed</div>
+            </div>
+          </div>
+          <div className="mt-4 h-2.5 w-full rounded-full bg-white/15 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-teal-400 transition-all duration-300"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
         </div>
 
-        <Card>
+        <Card className="hidden">
           <CardHeader>
             <CardTitle>Progress: {pct}%</CardTitle>
             <CardDescription>

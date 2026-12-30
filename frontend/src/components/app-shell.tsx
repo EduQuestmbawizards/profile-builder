@@ -139,29 +139,33 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
         <div>
           {/* Brand */}
           <div
-            className={`flex h-16 items-center border-b border-slate-200/80 px-4 ${
+            className={`flex h-16 items-center border-b border-slate-800 px-4 ${
               isCollapsed ? "justify-center" : "justify-between"
             }`}
           >
             <Link
               href="/"
-              className="flex items-center gap-2.5 overflow-hidden text-slate-900 transition-opacity hover:opacity-90"
+              className="flex items-center gap-2.5 overflow-hidden text-white transition-opacity hover:opacity-90"
               title="EduQuest — AI Profile Builder"
             >
               {isCollapsed ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src="/favicon.png"
-                  alt="EduQuest"
-                  className="h-9 w-9 shrink-0 rounded-xl object-contain"
-                />
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white p-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/favicon.png"
+                    alt="EduQuest"
+                    className="h-full w-full object-contain"
+                  />
+                </div>
               ) : (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src="/eduquest-logo.png"
-                  alt="EduQuest — Reimagining Education"
-                  className="h-9 w-auto object-contain"
-                />
+                <div className="rounded-xl bg-white px-2.5 py-1 shadow-sm">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/eduquest-logo.png"
+                    alt="EduQuest — Reimagining Education"
+                    className="h-8 w-auto object-contain"
+                  />
+                </div>
               )}
             </Link>
 
@@ -169,7 +173,7 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
                 aria-label="Close navigation"
               >
                 <X className="h-5 w-5" />
@@ -180,7 +184,7 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
           {/* Nav section */}
           <div className="px-3 py-4">
             {!isCollapsed && (
-              <p className="mb-2 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <p className="mb-2 px-2.5 text-[10px] font-bold uppercase tracking-widest text-teal-300/80">
                 Navigation
               </p>
             )}
@@ -197,15 +201,15 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
                       isCollapsed ? "justify-center px-2" : ""
                     } ${
                       isActive
-                        ? "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-100"
-                        : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
+                        ? "bg-[#0D7377] text-white shadow-sm ring-1 ring-inset ring-teal-400/30"
+                        : "text-slate-300 hover:bg-white/10 hover:text-white"
                     }`}
                   >
                     <Icon
                       className={`h-[18px] w-[18px] shrink-0 transition-colors ${
                         isActive
-                          ? "text-blue-600"
-                          : "text-slate-400 group-hover:text-slate-700"
+                          ? "text-teal-100"
+                          : "text-slate-400 group-hover:text-teal-200"
                       }`}
                     />
                     {!isCollapsed && <span className="truncate">{item.label}</span>}
@@ -217,12 +221,12 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
         </div>
 
         {/* Footer / Collapse + User */}
-        <div className="border-t border-slate-200/80 p-3 space-y-2">
+        <div className="border-t border-slate-800 p-3 space-y-2">
           {!isMobile && (
             <button
               type="button"
               onClick={toggleCollapsed}
-              className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 ${
+              className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-white/10 hover:text-white ${
                 isCollapsed ? "justify-center" : ""
               }`}
               aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -240,17 +244,17 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
           )}
 
           <div
-            className={`flex items-center gap-2.5 rounded-xl bg-slate-50 p-2 border border-slate-200/70 ${
+            className={`flex items-center gap-2.5 rounded-xl bg-white/5 p-2 border border-white/10 ${
               isCollapsed ? "justify-center" : ""
             }`}
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-semibold text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0D7377] text-xs font-bold text-white">
               {getInitials(user.name)}
             </div>
             {!isCollapsed && (
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-slate-900">{user.name}</p>
-                <p className="truncate text-[11px] capitalize text-slate-500">{user.role}</p>
+                <p className="truncate text-xs font-semibold text-white">{user.name}</p>
+                <p className="truncate text-[11px] capitalize text-teal-200/80">{user.role}</p>
               </div>
             )}
           </div>
@@ -258,7 +262,7 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
           <Button
             variant="outline"
             size="sm"
-            className={`w-full ${isCollapsed ? "px-0 justify-center" : ""}`}
+            className={`w-full border-white/15 bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white ${isCollapsed ? "px-0 justify-center" : ""}`}
             onClick={handleSignOut}
             title="Sign out"
           >
@@ -274,7 +278,7 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
     <div className="min-h-screen bg-[#f8fafc] flex">
       {/* Desktop collapsible sidebar */}
       <aside
-        className={`hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen shrink-0 border-r border-slate-200/80 bg-white transition-all duration-200 ease-out z-30 ${
+        className={`hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen shrink-0 border-r border-slate-800 bg-[#0f172a] transition-all duration-200 ease-out z-30 ${
           collapsed ? "w-[74px]" : "w-64"
         }`}
       >
@@ -289,7 +293,7 @@ export function AppShell({ user, navItems, children }: AppShellProps) {
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-white h-full shadow-2xl border-r border-slate-200">
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#0f172a] h-full shadow-2xl border-r border-slate-800">
             {sidebarContent(true)}
           </aside>
         </div>

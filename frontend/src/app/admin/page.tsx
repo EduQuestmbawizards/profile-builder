@@ -132,69 +132,78 @@ export default function AdminDashboardPage() {
       ]}
     >
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Admin Dashboard</h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Manage AI Profile Builder users, counsellor approvals, opportunity catalog verification, and access.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href="/admin/catalog">
-              <Button size="sm">Open Catalog Review Queue</Button>
-            </Link>
-            <Link href="/admin/cds">
-              <Button size="sm" variant="outline">CDS Library</Button>
-            </Link>
+        <div className="rounded-2xl bg-gradient-to-r from-[#0f172a] via-[#1B365D] to-[#0D7377] p-6 text-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-teal-200">
+                EduQuest Admin Console
+              </p>
+              <h1 className="font-heading text-2xl font-bold mt-1">Admin Dashboard</h1>
+              <p className="text-sm text-slate-200 mt-1">
+                Manage users, counsellor approvals, opportunity catalog verification, and CDS library.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/admin/catalog">
+                <Button size="sm" className="bg-teal-500 text-[#0f172a] font-semibold hover:bg-teal-400">
+                  Catalog Review Queue
+                </Button>
+              </Link>
+              <Link href="/admin/cds">
+                <Button size="sm" variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20">
+                  CDS Library
+                </Button>
+              </Link>
+            </div>
           </div>
         </div>
 
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         )}
 
         {overview && (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <Card>
+            <Card className="rounded-2xl border-[#e2e8f0] border-t-4 border-t-[#1B365D] shadow-sm">
               <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1.5">
-                  <Users className="h-4 w-4" /> Students
+                <CardDescription className="flex items-center gap-1.5 text-slate-600 font-medium">
+                  <Users className="h-4 w-4 text-[#1B365D]" /> Students
                 </CardDescription>
-                <CardTitle className="text-2xl">{overview.total_students}</CardTitle>
+                <CardTitle className="font-heading text-3xl text-[#0f172a]">{overview.total_students}</CardTitle>
               </CardHeader>
             </Card>
-            <Card>
+            <Card className="rounded-2xl border-[#e2e8f0] border-t-4 border-t-[#0D7377] shadow-sm">
               <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1.5">
-                  <UserCheck className="h-4 w-4" /> Counsellors
+                <CardDescription className="flex items-center gap-1.5 text-slate-600 font-medium">
+                  <UserCheck className="h-4 w-4 text-[#0D7377]" /> Counsellors
                 </CardDescription>
-                <CardTitle className="text-2xl">{overview.total_counsellors}</CardTitle>
+                <CardTitle className="font-heading text-3xl text-[#0f172a]">{overview.total_counsellors}</CardTitle>
               </CardHeader>
             </Card>
-            <Card>
+            <Card className="rounded-2xl border-[#e2e8f0] border-t-4 border-t-amber-500 shadow-sm">
               <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1.5">
+                <CardDescription className="flex items-center gap-1.5 text-slate-600 font-medium">
                   <Clock className="h-4 w-4 text-amber-600" /> Pending Approvals
                 </CardDescription>
-                <CardTitle className="text-2xl">{overview.pending_counsellor_approvals}</CardTitle>
+                <CardTitle className="font-heading text-3xl text-[#0f172a]">{overview.pending_counsellor_approvals}</CardTitle>
               </CardHeader>
             </Card>
-            <Card>
+            <Card className="rounded-2xl border-[#e2e8f0] border-t-4 border-t-amber-500 shadow-sm">
               <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1.5">
+                <CardDescription className="flex items-center gap-1.5 text-slate-600 font-medium">
                   <ShieldAlert className="h-4 w-4 text-amber-600" /> Pending Consents
                 </CardDescription>
-                <CardTitle className="text-2xl">{overview.pending_consents}</CardTitle>
+                <CardTitle className="font-heading text-3xl text-[#0f172a]">{overview.pending_consents}</CardTitle>
               </CardHeader>
             </Card>
-            <Card>
+            <Card className="rounded-2xl border-[#e2e8f0] border-t-4 border-t-teal-500 shadow-sm">
               <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1.5">
-                  <FileText className="h-4 w-4" /> Reports
+                <CardDescription className="flex items-center gap-1.5 text-slate-600 font-medium">
+                  <FileText className="h-4 w-4 text-[#0D7377]" /> Reports
                 </CardDescription>
-                <CardTitle className="text-2xl">{overview.total_reports}</CardTitle>
+                <CardTitle className="font-heading text-3xl text-[#0f172a]">{overview.total_reports}</CardTitle>
               </CardHeader>
             </Card>
           </div>
