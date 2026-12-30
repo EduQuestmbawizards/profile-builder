@@ -11,6 +11,8 @@
 }
 
 :root {
+  --font-inter: "Inter";
+  --font-outfit: "Outfit";
   --background: #f8fafc;
   --surface: #ffffff;
   --foreground: #0f172a;
