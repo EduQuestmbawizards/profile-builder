@@ -1,0 +1,23 @@
+name: Keep Render Backend Awake
+
+on:
+  schedule:
+    # Ping every 12 minutes (Render free tier sleeps after 15 minutes of inactivity)
+    - cron: "*/12 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend /api/health
+        env:
+          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL || secrets.RENDER_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "Set repository variable RENDER_HEALTH_URL (e.g. https://<your-service>.onrender.com/api/health) in Settings -> Secrets and variables -> Actions."
+            exit 0
+          fi
+          echo "Pinging $HEALTH_URL"
+          curl -fsS --max-time 30 "$HEALTH_URL"
+          echo ""
